@@ -78,7 +78,7 @@ func TestAnthropicToChatRequest(t *testing.T) {
 		`You MUST call the tool "Bash"`,
 		`"name":"Bash"`,
 		`{"command":"git status"}`,
-		"[Tool result for Bash]: nothing to commit",
+		"[Tool result for Bash toolu_01]: nothing to commit",
 		"[Image attached]",
 	} {
 		if !strings.Contains(prompt, want) {

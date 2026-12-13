@@ -158,9 +158,10 @@ func convertAnthropicMessage(role string, content any, toolNamesByID map[string]
 			isErr, _ := blk["is_error"].(bool)
 			resContent := normalizeAnthropicToolResult(blk["content"], isErr)
 			toolResults = append(toolResults, models.OpenAIMessage{
-				Role:    "tool",
-				Name:    toolName,
-				Content: resContent,
+				Role:       "tool",
+				Name:       toolName,
+				ToolCallID: toolID,
+				Content:    resContent,
 			})
 		}
 	}

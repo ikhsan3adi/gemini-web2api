@@ -877,9 +877,36 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		return "", nil, err
 	}
 
-	a.Sessions.Commit(plan, newMeta, text)
+	commit := true
+	if plan.HasTools && !toolChoiceDisabled(plan.chatReq.ToolChoice) {
+		kind := format.ClassifyCannedReply(text)
+		tutorial := format.LooksLikeTutorial(text)
+		_, parsedCalls := format.ParseToolCalls(text)
+		if note := format.ToolCorrectiveNote(kind, tutorial, plan.chatReq.ToolChoice, parsedCalls); note != "" {
+			a.Logf("Retrying tool turn with corrective prompt (kind=%q tutorial=%t)", kind, tutorial)
+			retryText, retryMeta, retryErr := a.Gem.GenerateWithMeta(plan.Prompt+note, gemOpt, fileRefs, plan.Meta)
+			if retryErr != nil {
+				a.Logf("Corrective tool retry failed: %v", retryErr)
+			} else {
+				text = retryText
+				newMeta = retryMeta
+				if format.ClassifyCannedReply(retryText) != format.CannedNone {
+					commit = false
+				}
+			}
+		}
+	}
+
+	if commit {
+		a.Sessions.Commit(plan, newMeta, text)
+	}
 	setSessionHeaders(w, plan, newMeta)
 	return text, plan, nil
+}
+
+func toolChoiceDisabled(toolChoice any) bool {
+	s, ok := toolChoice.(string)
+	return ok && s == "none"
 }
 
 func (a *App) streamWithSession(
