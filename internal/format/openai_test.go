@@ -495,3 +495,98 @@ func TestToolResultUsesToolCallID(t *testing.T) {
 		t.Errorf("prompt missing tool_call_id label: %q", prompt)
 	}
 }
+
+func TestToolCorrectiveNoteNamedToolChoice(t *testing.T) {
+	choice := map[string]any{
+		"type": "function",
+		"function": map[string]any{
+			"name": "read_file",
+		},
+	}
+	calls := []models.OpenAIToolCall{{Function: models.OpenAIToolCallFunction{Name: "read_file"}}}
+	if note := ToolCorrectiveNote(CannedNone, false, choice, calls); note != "" {
+		t.Errorf("expected no note when required tool was called, got %q", note)
+	}
+
+	wrongCalls := []models.OpenAIToolCall{{Function: models.OpenAIToolCallFunction{Name: "other_tool"}}}
+	note := ToolCorrectiveNote(CannedNone, false, choice, wrongCalls)
+	if note == "" {
+		t.Fatal("expected note when a different tool was called")
+	}
+	if !strings.Contains(note, `read_file`) || !strings.Contains(note, `other_tool`) {
+		t.Errorf("note should mention required and called tools: %q", note)
+	}
+
+	autoChoice := map[string]any{"type": "auto"}
+	if note := ToolCorrectiveNote(CannedNone, false, autoChoice, wrongCalls); note != "" {
+		t.Errorf("non-function tool_choice must not require a call, got %q", note)
+	}
+}
+
+func TestResponsesInputTopLevelFunctionCalls(t *testing.T) {
+	input := []any{
+		map[string]any{"role": "user", "content": "Read two files"},
+		map[string]any{
+			"type":      "function_call",
+			"call_id":   "call_a",
+			"name":      "read_file",
+			"arguments": `{"path": "a.go"}`,
+		},
+		map[string]any{
+			"type":      "function_call",
+			"call_id":   "call_b",
+			"name":      "read_file",
+			"arguments": map[string]any{"path": "b.go"},
+		},
+		map[string]any{
+			"type":    "function_call_output",
+			"call_id": "call_a",
+			"name":    "read_file",
+			"output":  "package a",
+		},
+	}
+
+	messages, err := ResponsesInputToMessages(input, "")
+	if err != nil {
+		t.Fatalf("ResponsesInputToMessages error: %v", err)
+	}
+	if len(messages) != 3 {
+		t.Fatalf("expected user, assistant calls, tool result; got %d: %v", len(messages), messages)
+	}
+
+	assistant := messages[1]
+	if assistant["role"] != "assistant" {
+		t.Fatalf("middle message role = %v, want assistant", assistant["role"])
+	}
+	calls, ok := assistant["tool_calls"].([]map[string]any)
+	if !ok || len(calls) != 2 {
+		t.Fatalf("expected 2 merged tool calls, got %v", assistant["tool_calls"])
+	}
+	if calls[0]["id"] != "call_a" || calls[1]["id"] != "call_b" {
+		t.Errorf("unexpected call ids: %v", calls)
+	}
+	fn := calls[1]["function"].(map[string]any)
+	if fn["arguments"] != `{"path":"b.go"}` {
+		t.Errorf("object arguments should be normalized to JSON, got %v", fn["arguments"])
+	}
+
+	chatReq := models.OpenAIChatRequest{
+		Messages: []models.OpenAIMessage{
+			{Role: "user", Content: "Read two files"},
+			{
+				Role: "assistant",
+				ToolCalls: []models.OpenAIToolCall{
+					{ID: "call_a", Type: "function", Function: models.OpenAIToolCallFunction{Name: "read_file", Arguments: `{"path":"a.go"}`}},
+				},
+			},
+			{Role: "tool", ToolCallID: "call_a", Name: "read_file", Content: "package a"},
+		},
+	}
+	prompt, _, err := MessagesToPrompt(chatReq)
+	if err != nil {
+		t.Fatalf("MessagesToPrompt error: %v", err)
+	}
+	if !strings.Contains(prompt, "```tool_call") || !strings.Contains(prompt, "read_file call_a") {
+		t.Errorf("prompt missing call history: %q", prompt)
+	}
+}

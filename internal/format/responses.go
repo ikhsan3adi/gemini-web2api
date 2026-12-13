@@ -1,11 +1,27 @@
 package format
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/models"
 )
+
+func normalizeFunctionArguments(raw any) string {
+	switch v := raw.(type) {
+	case string:
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	case nil:
+	default:
+		if b, err := json.Marshal(v); err == nil {
+			return string(b)
+		}
+	}
+	return "{}"
+}
 
 func ResponsesInputToMessages(input any, instructions string) ([]map[string]any, error) {
 	var messages []map[string]any
@@ -23,8 +39,23 @@ func ResponsesInputToMessages(input any, instructions string) ([]map[string]any,
 			"content": strInput,
 		})
 	} else if listInput, ok := input.([]any); ok {
+		var pendingCalls []map[string]any
+		callSeq := 0
+		flushCalls := func() {
+			if len(pendingCalls) == 0 {
+				return
+			}
+			messages = append(messages, map[string]any{
+				"role":       "assistant",
+				"content":    nil,
+				"tool_calls": pendingCalls,
+			})
+			pendingCalls = nil
+		}
+
 		for _, item := range listInput {
 			if strItem, ok := item.(string); ok {
+				flushCalls()
 				messages = append(messages, map[string]any{
 					"role":    "user",
 					"content": strItem,
@@ -33,6 +64,28 @@ func ResponsesInputToMessages(input any, instructions string) ([]map[string]any,
 				itemType, _ := mapItem["type"].(string)
 				itemRole, _ := mapItem["role"].(string)
 
+				if itemType == "function_call" {
+					callID, _ := mapItem["call_id"].(string)
+					if callID == "" {
+						callID, _ = mapItem["id"].(string)
+					}
+					if callID == "" {
+						callSeq++
+						callID = fmt.Sprintf("call_%d", callSeq)
+					}
+					name, _ := mapItem["name"].(string)
+					pendingCalls = append(pendingCalls, map[string]any{
+						"id":   callID,
+						"type": "function",
+						"function": map[string]any{
+							"name":      name,
+							"arguments": normalizeFunctionArguments(mapItem["arguments"]),
+						},
+					})
+					continue
+				}
+
+				flushCalls()
 				if itemType == "function_call_output" {
 					callID, _ := mapItem["call_id"].(string)
 					name, _ := mapItem["name"].(string)
@@ -81,10 +134,7 @@ func ResponsesInputToMessages(input any, instructions string) ([]map[string]any,
 								callID = fmt.Sprintf("call_%d", i)
 							}
 							name, _ := tc["name"].(string)
-							args, _ := tc["arguments"].(string)
-							if args == "" {
-								args = "{}"
-							}
+							args := normalizeFunctionArguments(tc["arguments"])
 							toolCalls = append(toolCalls, map[string]any{
 								"id":   callID,
 								"type": "function",
@@ -147,6 +197,7 @@ func ResponsesInputToMessages(input any, instructions string) ([]map[string]any,
 				}
 			}
 		}
+		flushCalls()
 	}
 
 	return messages, nil

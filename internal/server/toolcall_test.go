@@ -265,3 +265,22 @@ func TestAnthropicStreamToolUse(t *testing.T) {
 		}
 	}
 }
+
+func TestChatToolRetryOnNamedToolMismatch(t *testing.T) {
+	wrongReply := "```tool_call\n{\"name\": \"other_tool\", \"arguments\": {}}\n```"
+	rightReply := "```tool_call\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"main.go\"}}\n```"
+	app, stub := newSequenceApp(t, wrongReply, rightReply)
+
+	body := strings.Replace(toolCallBody, `"tools"`, `"tool_choice": {"type": "function", "function": {"name": "read_file"}}, "tools"`, 1)
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer sk-test")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+
+	if stub.CallCount() != 2 {
+		t.Errorf("expected 2 upstream calls, got %d", stub.CallCount())
+	}
+	if !strings.Contains(rec.Body.String(), `"name":"read_file"`) {
+		t.Errorf("expected required tool call in response: %s", rec.Body.String())
+	}
+}

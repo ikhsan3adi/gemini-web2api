@@ -1,6 +1,7 @@
 package format
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -107,8 +108,11 @@ func LooksLikeTutorial(text string) bool {
 // ToolCorrectiveNote returns an extra instruction to retry a tool-enabled
 // turn, or "" when the reply does not need correction.
 func ToolCorrectiveNote(kind CannedKind, tutorial bool, toolChoice any, toolCalls []models.OpenAIToolCall) string {
+	requiredName, named := requestedToolName(toolChoice)
 	if len(toolCalls) > 0 && !tutorial && kind == CannedNone {
-		return ""
+		if !named || callsIncludeTool(toolCalls, requiredName) {
+			return ""
+		}
 	}
 
 	var notes []string
@@ -119,10 +123,16 @@ func ToolCorrectiveNote(kind CannedKind, tutorial bool, toolChoice any, toolCall
 	if tutorial {
 		notes = append(notes, "Your previous reply described changes instead of performing them. Use the available tools now and output only tool_call blocks.")
 	}
+	if named && len(toolCalls) > 0 && !callsIncludeTool(toolCalls, requiredName) {
+		notes = append(notes, fmt.Sprintf("The client required the tool %q, but the previous reply called %s.", requiredName, calledToolNames(toolCalls)))
+	}
 	if len(toolCalls) == 0 {
-		if requiredToolChoice(toolChoice) {
+		switch {
+		case named:
+			notes = append(notes, fmt.Sprintf("The client required the tool %q and the previous reply called none.", requiredName))
+		case requiredToolChoice(toolChoice):
 			notes = append(notes, "The client required a tool call and the previous reply contained none.")
-		} else if kind == CannedNone && !tutorial {
+		case kind == CannedNone && !tutorial:
 			return ""
 		}
 	}
@@ -137,9 +147,48 @@ func requiredToolChoice(toolChoice any) bool {
 	if s, ok := toolChoice.(string); ok {
 		return s == "required"
 	}
-	if m, ok := toolChoice.(map[string]any); ok {
-		_, ok := m["function"].(map[string]any)
-		return ok
+	_, named := requestedToolName(toolChoice)
+	return named
+}
+
+func requestedToolName(toolChoice any) (string, bool) {
+	m, ok := toolChoice.(map[string]any)
+	if !ok {
+		return "", false
+	}
+	if t, _ := m["type"].(string); t != "" && t != "function" {
+		return "", false
+	}
+	fn, ok := m["function"].(map[string]any)
+	if !ok {
+		return "", false
+	}
+	name, _ := fn["name"].(string)
+	return name, name != ""
+}
+
+func callsIncludeTool(calls []models.OpenAIToolCall, name string) bool {
+	for _, call := range calls {
+		if call.Function.Name == name {
+			return true
+		}
 	}
 	return false
+}
+
+func calledToolNames(calls []models.OpenAIToolCall) string {
+	var names []string
+	seen := make(map[string]bool, len(calls))
+	for _, call := range calls {
+		name := call.Function.Name
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, fmt.Sprintf("%q", name))
+	}
+	if len(names) == 0 {
+		return "no tool"
+	}
+	return strings.Join(names, ", ")
 }
