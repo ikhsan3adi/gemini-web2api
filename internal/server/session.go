@@ -859,7 +859,10 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		Extra:       resolved.Extra,
 	}
 
-	text, newMeta, err := a.Gem.GenerateWithMeta(plan.Prompt, gemOpt, fileRefs, plan.Meta)
+	effectivePrompt := plan.Prompt
+	effectiveRefs := fileRefs
+
+	text, newMeta, err := a.Gem.GenerateWithMeta(effectivePrompt, gemOpt, effectiveRefs, plan.Meta)
 	if !plan.Meta.IsZero() && (isSessionContextError(err) || (err == nil && strings.TrimSpace(text) == "")) {
 		a.Logf("Gemini session %s triggered reactive rollover (err=%v); starting fresh session with compressed context", plan.Meta.CID, err)
 		rollPrompt, rollImgs, _, rollErr := plan.BuildRolloverPrompt()
@@ -870,6 +873,8 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 					rollRefs = uploaded
 				}
 			}
+			effectivePrompt = rollPrompt
+			effectiveRefs = rollRefs
 			text, newMeta, err = a.Gem.GenerateWithMeta(rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{})
 		}
 	}
@@ -883,13 +888,18 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		tutorial := format.LooksLikeTutorial(text)
 		_, parsedCalls := format.ParseToolCalls(text)
 		if note := format.ToolCorrectiveNote(kind, tutorial, plan.chatReq.ToolChoice, parsedCalls); note != "" {
-			a.Logf("Retrying tool turn with corrective prompt (kind=%q tutorial=%t)", kind, tutorial)
-			retryText, retryMeta, retryErr := a.Gem.GenerateWithMeta(plan.Prompt+note, gemOpt, fileRefs, plan.Meta)
+			retryPrompt, retryRefs, retryMeta := correctiveRetryInputs(effectivePrompt, effectiveRefs, note, newMeta)
+			a.Logf("Retrying tool turn with corrective prompt (kind=%q tutorial=%t continuation=%t)", kind, tutorial, !newMeta.IsZero())
+			retryText, retryNewMeta, retryErr := a.Gem.GenerateWithMeta(retryPrompt, gemOpt, retryRefs, retryMeta)
+			if retryErr != nil && !retryMeta.IsZero() {
+				a.Logf("Corrective tool continuation failed (%v); retrying stateless with the full prompt", retryErr)
+				retryText, retryNewMeta, retryErr = a.Gem.GenerateWithMeta(effectivePrompt+note, gemOpt, effectiveRefs, gemini.SessionMeta{})
+			}
 			if retryErr != nil {
 				a.Logf("Corrective tool retry failed: %v", retryErr)
 			} else {
 				text = retryText
-				newMeta = retryMeta
+				newMeta = retryNewMeta
 				if format.ClassifyCannedReply(retryText) != format.CannedNone {
 					commit = false
 				}
@@ -907,6 +917,13 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 func toolChoiceDisabled(toolChoice any) bool {
 	s, ok := toolChoice.(string)
 	return ok && s == "none"
+}
+
+func correctiveRetryInputs(prompt string, refs []string, note string, meta gemini.SessionMeta) (string, []string, gemini.SessionMeta) {
+	if !meta.IsZero() {
+		return note, nil, meta
+	}
+	return prompt + note, refs, meta
 }
 
 func (a *App) streamWithSession(

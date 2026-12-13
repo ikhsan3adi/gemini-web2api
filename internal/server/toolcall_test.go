@@ -5,11 +5,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/config"
+	"github.com/ikhsan3adi/gemini-web2api/internal/gemini"
 	"github.com/ikhsan3adi/gemini-web2api/internal/models"
 )
 
@@ -17,12 +19,16 @@ type sequenceGeminiRequester struct {
 	mu      sync.Mutex
 	replies []string
 	calls   int
+	bodies  []string
 }
 
 func (s *sequenceGeminiRequester) Do(req *http.Request) (*http.Response, error) {
+	bodyBytes, _ := io.ReadAll(req.Body)
+
 	s.mu.Lock()
 	idx := s.calls
 	s.calls++
+	s.bodies = append(s.bodies, string(bodyBytes))
 	s.mu.Unlock()
 
 	reply := s.replies[len(s.replies)-1]
@@ -53,6 +59,14 @@ func (s *sequenceGeminiRequester) CallCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.calls
+}
+
+func (s *sequenceGeminiRequester) Bodies() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, len(s.bodies))
+	copy(out, s.bodies)
+	return out
 }
 
 func newSequenceApp(t *testing.T, replies ...string) (*App, *sequenceGeminiRequester) {
@@ -282,5 +296,80 @@ func TestChatToolRetryOnNamedToolMismatch(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"name":"read_file"`) {
 		t.Errorf("expected required tool call in response: %s", rec.Body.String())
+	}
+}
+
+func decodeFReqInner(t *testing.T, body string) string {
+	t.Helper()
+	values, err := url.ParseQuery(body)
+	if err != nil {
+		t.Fatalf("parse form body: %v", err)
+	}
+	raw := values.Get("f.req")
+	if raw == "" {
+		t.Fatal("missing f.req in request body")
+	}
+	var outer []any
+	if err := json.Unmarshal([]byte(raw), &outer); err != nil {
+		t.Fatalf("decode f.req: %v", err)
+	}
+	if len(outer) < 2 {
+		t.Fatalf("unexpected f.req shape: %v", outer)
+	}
+	inner, _ := outer[1].(string)
+	return inner
+}
+
+func TestChatToolRetryContinuesSession(t *testing.T) {
+	refusal := "I cannot execute tools because the tool call limit has been reached."
+	toolReply := "```tool_call\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"main.go\"}}\n```"
+	app, stub := newSequenceApp(t, refusal, toolReply)
+
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(toolCallBody))
+	req.Header.Set("Authorization", "Bearer sk-test")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+
+	if stub.CallCount() != 2 {
+		t.Fatalf("expected 2 upstream calls, got %d", stub.CallCount())
+	}
+	bodies := stub.Bodies()
+	if len(bodies) != 2 {
+		t.Fatalf("expected 2 captured bodies, got %d", len(bodies))
+	}
+	retryInner := decodeFReqInner(t, bodies[1])
+	if !strings.Contains(retryInner, "[Correction requested by the client]") {
+		t.Error("retry prompt missing corrective note")
+	}
+	if strings.Contains(retryInner, "Read main.go") {
+		t.Error("retry should continue the session instead of resending the full prompt")
+	}
+	if !strings.Contains(retryInner, "rc_123") {
+		t.Error("retry prompt missing session metadata from the first generation")
+	}
+}
+
+func TestCorrectiveRetryInputs(t *testing.T) {
+	refs := []string{"files/ref-1"}
+	prompt, gotRefs, meta := correctiveRetryInputs("full prompt", refs, "\n\nNOTE", gemini.SessionMeta{RCID: "rc_1"})
+	if prompt != "\n\nNOTE" {
+		t.Errorf("continuation prompt = %q, want note only", prompt)
+	}
+	if gotRefs != nil {
+		t.Errorf("continuation refs = %v, want nil", gotRefs)
+	}
+	if meta.RCID != "rc_1" {
+		t.Errorf("continuation meta = %+v, want RCID rc_1", meta)
+	}
+
+	prompt, gotRefs, meta = correctiveRetryInputs("full prompt", refs, "\n\nNOTE", gemini.SessionMeta{})
+	if prompt != "full prompt\n\nNOTE" {
+		t.Errorf("stateless prompt = %q, want full prompt plus note", prompt)
+	}
+	if len(gotRefs) != 1 || gotRefs[0] != "files/ref-1" {
+		t.Errorf("stateless refs = %v, want original refs", gotRefs)
+	}
+	if !meta.IsZero() {
+		t.Errorf("stateless meta = %+v, want zero", meta)
 	}
 }
