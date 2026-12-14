@@ -50,7 +50,26 @@ func (a *App) handleResponses(w http.ResponseWriter, r *http.Request) {
 	for _, m := range messages {
 		role, _ := m["role"].(string)
 		content := m["content"]
-		reqMessages = append(reqMessages, models.OpenAIMessage{Role: role, Content: content})
+		name, _ := m["name"].(string)
+		toolCallID, _ := m["tool_call_id"].(string)
+		msg := models.OpenAIMessage{Role: role, Content: content, Name: name, ToolCallID: toolCallID}
+		if rawCalls, ok := m["tool_calls"].([]map[string]any); ok {
+			for _, rawCall := range rawCalls {
+				id, _ := rawCall["id"].(string)
+				fn, _ := rawCall["function"].(map[string]any)
+				fnName, _ := fn["name"].(string)
+				args, _ := fn["arguments"].(string)
+				msg.ToolCalls = append(msg.ToolCalls, models.OpenAIToolCall{
+					ID:   id,
+					Type: "function",
+					Function: models.OpenAIToolCallFunction{
+						Name:      fnName,
+						Arguments: args,
+					},
+				})
+			}
+		}
+		reqMessages = append(reqMessages, msg)
 	}
 
 	var reqTools []models.OpenAITool

@@ -165,7 +165,71 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		if !startSSE(w) {
 			return
 		}
-		chunk := models.OpenAIChatResponse{
+		roleChunk := models.OpenAIChatResponse{
+			ID:      cid,
+			Object:  "chat.completion.chunk",
+			Created: time.Now().Unix(),
+			Model:   resolved.Name,
+			Choices: []models.OpenAIChoice{
+				{
+					Index: 0,
+					Delta: &models.OpenAIMessage{
+						Role: "assistant",
+					},
+					FinishReason: nil,
+				},
+			},
+		}
+		if err := writeSSEData(w, roleChunk); err != nil {
+			a.Logf("Chat stream error: %v", err)
+			return
+		}
+		if text != "" {
+			textChunk := models.OpenAIChatResponse{
+				ID:      cid,
+				Object:  "chat.completion.chunk",
+				Created: time.Now().Unix(),
+				Model:   resolved.Name,
+				Choices: []models.OpenAIChoice{
+					{
+						Index: 0,
+						Delta: &models.OpenAIMessage{
+							Content: text,
+						},
+						FinishReason: nil,
+					},
+				},
+			}
+			if err := writeSSEData(w, textChunk); err != nil {
+				a.Logf("Chat stream error: %v", err)
+				return
+			}
+		}
+		for i := range toolCalls {
+			tc := toolCalls[i]
+			idx := i
+			tc.Index = &idx
+			callChunk := models.OpenAIChatResponse{
+				ID:      cid,
+				Object:  "chat.completion.chunk",
+				Created: time.Now().Unix(),
+				Model:   resolved.Name,
+				Choices: []models.OpenAIChoice{
+					{
+						Index: 0,
+						Delta: &models.OpenAIMessage{
+							ToolCalls: []models.OpenAIToolCall{tc},
+						},
+						FinishReason: nil,
+					},
+				},
+			}
+			if err := writeSSEData(w, callChunk); err != nil {
+				a.Logf("Chat stream error: %v", err)
+				return
+			}
+		}
+		endChunk := models.OpenAIChatResponse{
 			ID:      cid,
 			Object:  "chat.completion.chunk",
 			Created: time.Now().Unix(),
@@ -173,12 +237,12 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 			Choices: []models.OpenAIChoice{
 				{
 					Index:        0,
-					Delta:        &msg,
+					Delta:        &models.OpenAIMessage{},
 					FinishReason: &finish,
 				},
 			},
 		}
-		_ = writeSSEData(w, chunk)
+		_ = writeSSEData(w, endChunk)
 		_ = writeSSEDone(w)
 	} else {
 		promptTokens := len(prompt) / 4

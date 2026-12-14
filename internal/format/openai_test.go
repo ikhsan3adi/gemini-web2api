@@ -19,8 +19,11 @@ func TestParseToolCalls(t *testing.T) {
 		t.Errorf("Expected name get_weather, got %s", calls[0].Function.Name)
 	}
 
-	if !strings.Contains(clean, "Here is a call:") || !strings.Contains(clean, "Done.") {
+	if !strings.Contains(clean, "Here is a call:") {
 		t.Errorf("Unexpected clean text: %q", clean)
+	}
+	if strings.Contains(clean, "Done.") {
+		t.Errorf("Text after the call should be dropped, got %q", clean)
 	}
 }
 
@@ -333,5 +336,257 @@ func TestResponsesInputToMessagesMultiPartText(t *testing.T) {
 	expected := "Hello world"
 	if userContent != expected {
 		t.Errorf("Got content %q, want %q", userContent, expected)
+	}
+}
+
+func TestParseToolCallsVariants(t *testing.T) {
+	cases := []struct {
+		name  string
+		in    string
+		want  string
+		args  string
+		count int
+	}{
+		{
+			name: "parameters alias",
+			in:   "```tool_call\n{\"name\": \"Read\", \"parameters\": {\"path\": \"a.go\"}}\n```",
+			want: "Read",
+			args: `{"path":"a.go"}`,
+		},
+		{
+			name: "function_call fence",
+			in:   "```function_call\n{\"name\": \"Bash\", \"args\": {\"cmd\": \"ls\"}}\n```",
+			want: "Bash",
+			args: `{"cmd":"ls"}`,
+		},
+		{
+			name: "json fence with call",
+			in:   "```json\n{\"name\": \"Glob\", \"arguments\": {\"pattern\": \"*.go\"}}\n```",
+			want: "Glob",
+			args: `{"pattern":"*.go"}`,
+		},
+		{
+			name: "bare json",
+			in:   `{"name": "Read", "arguments": {"path": "main.go"}}`,
+			want: "Read",
+			args: `{"path":"main.go"}`,
+		},
+		{
+			name:  "array of calls",
+			in:    "```tool_call\n[{\"name\": \"Read\", \"arguments\": {\"path\": \"a\"}}, {\"name\": \"Bash\", \"arguments\": {\"cmd\": \"pwd\"}}]\n```",
+			want:  "Read",
+			args:  `{"path":"a"}`,
+			count: 2,
+		},
+		{
+			name: "arguments string",
+			in:   "```tool_call\n{\"name\": \"Read\", \"arguments\": \"{\\\"path\\\": \\\"b\\\"}\"}\n```",
+			want: "Read",
+			args: `{"path": "b"}`,
+		},
+		{
+			name: "unclosed fence",
+			in:   "```tool_call\n{\"name\": \"Read\", \"arguments\": {}}",
+			want: "Read",
+			args: `{}`,
+		},
+		{
+			name: "namespaced name",
+			in:   "```tool_call\n{\"name\": \"ns.Read\", \"arguments\": {}}\n```",
+			want: "ns.Read",
+			args: `{}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clean, calls := ParseToolCalls(tc.in)
+			wantCount := tc.count
+			if wantCount == 0 {
+				wantCount = 1
+			}
+			if len(calls) != wantCount {
+				t.Fatalf("expected %d calls, got %d", wantCount, len(calls))
+			}
+			if calls[0].Function.Name != tc.want {
+				t.Errorf("name = %q, want %q", calls[0].Function.Name, tc.want)
+			}
+			if calls[0].Function.Arguments != tc.args {
+				t.Errorf("args = %q, want %q", calls[0].Function.Arguments, tc.args)
+			}
+			if strings.TrimSpace(clean) != "" {
+				t.Errorf("expected empty clean text, got %q", clean)
+			}
+		})
+	}
+}
+
+func TestParseToolCallsArrayCount(t *testing.T) {
+	in := "```tool_call\n[{\"name\": \"Read\", \"arguments\": {\"path\": \"a\"}}, {\"name\": \"Bash\", \"arguments\": {\"cmd\": \"pwd\"}}]\n```"
+	_, calls := ParseToolCalls(in)
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d", len(calls))
+	}
+	if calls[1].Function.Name != "Bash" {
+		t.Errorf("second call = %q, want Bash", calls[1].Function.Name)
+	}
+}
+
+func TestParseToolCallsDropsProseAfterCall(t *testing.T) {
+	in := "Before.\n```tool_call\n{\"name\": \"Read\", \"arguments\": {}}\n```\nHere is the file content I found."
+	clean, calls := ParseToolCalls(in)
+	if len(calls) != 1 {
+		t.Fatalf("expected 1 call, got %d", len(calls))
+	}
+	if clean != "Before." {
+		t.Errorf("clean = %q, want %q", clean, "Before.")
+	}
+}
+
+func TestParseToolCallsIgnoresPlainJSONFence(t *testing.T) {
+	in := "```json\n{\"answer\": 42}\n```"
+	clean, calls := ParseToolCalls(in)
+	if len(calls) != 0 {
+		t.Fatalf("expected no calls, got %d", len(calls))
+	}
+	if clean != in {
+		t.Errorf("clean text changed: %q", clean)
+	}
+}
+
+func TestToolCorrectiveNote(t *testing.T) {
+	refusal := "I cannot execute tools because the tool call limit has been reached."
+	if kind := ClassifyCannedReply(refusal); kind != CannedRefusal {
+		t.Fatalf("kind = %q, want refusal", kind)
+	}
+	if note := ToolCorrectiveNote(CannedRefusal, false, "auto", nil); note == "" {
+		t.Error("expected corrective note for refusal")
+	}
+	if note := ToolCorrectiveNote(CannedNone, false, "required", nil); note == "" {
+		t.Error("expected corrective note for required tool_choice with no calls")
+	}
+	if note := ToolCorrectiveNote(CannedNone, false, "auto", []models.OpenAIToolCall{{Function: models.OpenAIToolCallFunction{Name: "x"}}}); note != "" {
+		t.Errorf("expected no note for valid call, got %q", note)
+	}
+	if note := ToolCorrectiveNote(CannedNone, true, "auto", nil); note == "" {
+		t.Error("expected corrective note for tutorial reply")
+	}
+}
+
+func TestLooksLikeTutorial(t *testing.T) {
+	if !LooksLikeTutorial("Here are the changes:\n```go\nfmt.Println()\n```") {
+		t.Error("expected tutorial reply to be detected")
+	}
+	if LooksLikeTutorial("The result is 42.") {
+		t.Error("plain answer should not be a tutorial")
+	}
+}
+
+func TestToolResultUsesToolCallID(t *testing.T) {
+	req := models.OpenAIChatRequest{
+		Messages: []models.OpenAIMessage{
+			{Role: "tool", Name: "Read", ToolCallID: "call_1", Content: "file body"},
+		},
+	}
+	prompt, _, err := MessagesToPrompt(req)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(prompt, "Read call_1") {
+		t.Errorf("prompt missing tool_call_id label: %q", prompt)
+	}
+}
+
+func TestToolCorrectiveNoteNamedToolChoice(t *testing.T) {
+	choice := map[string]any{
+		"type": "function",
+		"function": map[string]any{
+			"name": "read_file",
+		},
+	}
+	calls := []models.OpenAIToolCall{{Function: models.OpenAIToolCallFunction{Name: "read_file"}}}
+	if note := ToolCorrectiveNote(CannedNone, false, choice, calls); note != "" {
+		t.Errorf("expected no note when required tool was called, got %q", note)
+	}
+
+	wrongCalls := []models.OpenAIToolCall{{Function: models.OpenAIToolCallFunction{Name: "other_tool"}}}
+	note := ToolCorrectiveNote(CannedNone, false, choice, wrongCalls)
+	if note == "" {
+		t.Fatal("expected note when a different tool was called")
+	}
+	if !strings.Contains(note, `read_file`) || !strings.Contains(note, `other_tool`) {
+		t.Errorf("note should mention required and called tools: %q", note)
+	}
+
+	autoChoice := map[string]any{"type": "auto"}
+	if note := ToolCorrectiveNote(CannedNone, false, autoChoice, wrongCalls); note != "" {
+		t.Errorf("non-function tool_choice must not require a call, got %q", note)
+	}
+}
+
+func TestResponsesInputTopLevelFunctionCalls(t *testing.T) {
+	input := []any{
+		map[string]any{"role": "user", "content": "Read two files"},
+		map[string]any{
+			"type":      "function_call",
+			"call_id":   "call_a",
+			"name":      "read_file",
+			"arguments": `{"path": "a.go"}`,
+		},
+		map[string]any{
+			"type":      "function_call",
+			"call_id":   "call_b",
+			"name":      "read_file",
+			"arguments": map[string]any{"path": "b.go"},
+		},
+		map[string]any{
+			"type":    "function_call_output",
+			"call_id": "call_a",
+			"name":    "read_file",
+			"output":  "package a",
+		},
+	}
+
+	messages, err := ResponsesInputToMessages(input, "")
+	if err != nil {
+		t.Fatalf("ResponsesInputToMessages error: %v", err)
+	}
+	if len(messages) != 3 {
+		t.Fatalf("expected user, assistant calls, tool result; got %d: %v", len(messages), messages)
+	}
+
+	assistant := messages[1]
+	if assistant["role"] != "assistant" {
+		t.Fatalf("middle message role = %v, want assistant", assistant["role"])
+	}
+	calls, ok := assistant["tool_calls"].([]map[string]any)
+	if !ok || len(calls) != 2 {
+		t.Fatalf("expected 2 merged tool calls, got %v", assistant["tool_calls"])
+	}
+	if calls[0]["id"] != "call_a" || calls[1]["id"] != "call_b" {
+		t.Errorf("unexpected call ids: %v", calls)
+	}
+	fn := calls[1]["function"].(map[string]any)
+	if fn["arguments"] != `{"path":"b.go"}` {
+		t.Errorf("object arguments should be normalized to JSON, got %v", fn["arguments"])
+	}
+
+	chatReq := models.OpenAIChatRequest{
+		Messages: []models.OpenAIMessage{
+			{Role: "user", Content: "Read two files"},
+			{
+				Role: "assistant",
+				ToolCalls: []models.OpenAIToolCall{
+					{ID: "call_a", Type: "function", Function: models.OpenAIToolCallFunction{Name: "read_file", Arguments: `{"path":"a.go"}`}},
+				},
+			},
+			{Role: "tool", ToolCallID: "call_a", Name: "read_file", Content: "package a"},
+		},
+	}
+	prompt, _, err := MessagesToPrompt(chatReq)
+	if err != nil {
+		t.Fatalf("MessagesToPrompt error: %v", err)
+	}
+	if !strings.Contains(prompt, "```tool_call") || !strings.Contains(prompt, "read_file call_a") {
+		t.Errorf("prompt missing call history: %q", prompt)
 	}
 }

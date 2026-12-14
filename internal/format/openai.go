@@ -243,9 +243,13 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 			}
 			parts = append(parts, fmt.Sprintf(
 				"# Tool Use\n\n"+
-					"You can call the following tools. Call format:\n"+
-					"```tool_call\n{\"name\": \"func_name\", \"arguments\": {...}}\n```\n"+
-					"When calling tools, output ONLY the tool_call block(s).\n\n"+
+					"The tools below are provided by the client application and are executed by the client, not by you. "+
+					"Never claim you lack file, shell, network, or tool access while these tools are available. "+
+					"Call format:\n"+
+					"```tool_call\n{\"name\": \"tool_name\", \"arguments\": {...}}\n```\n"+
+					"When the user asks for an action a tool can perform, emit at least one tool_call block and do not answer with advice instead. "+
+					"You may emit multiple tool_call blocks, one per tool. "+
+					"When calling tools, output ONLY the tool_call block(s) and never invent tool results.\n\n"+
 					"Available tools:\n%s%s",
 				string(defsJSON),
 				constraint,
@@ -300,7 +304,14 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 				parts = append(parts, fmt.Sprintf("[Assistant]: %s", contentStr))
 			}
 		case "tool":
-			parts = append(parts, fmt.Sprintf("[Tool result for %s]: %s", msg.Name, contentStr))
+			label := msg.Name
+			if msg.ToolCallID != "" {
+				label = msg.ToolCallID
+				if msg.Name != "" {
+					label = fmt.Sprintf("%s %s", msg.Name, msg.ToolCallID)
+				}
+			}
+			parts = append(parts, fmt.Sprintf("[Tool result for %s]: %s", label, contentStr))
 		default:
 			if contentStr != "" {
 				parts = append(parts, contentStr)
@@ -311,53 +322,145 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 	return strings.Join(parts, "\n\n"), images, nil
 }
 
-var reToolCall = regexp.MustCompile(`(?s)\x60\x60\x60tool_call\s*\n(.*?)\n\x60\x60\x60`)
+var reToolFence = regexp.MustCompile("(?s)```[ \\t]*([A-Za-z_-]+)[ \\t]*\\r?\\n(.*?)(?:```|$)")
+
+var toolArgumentKeys = []string{"arguments", "parameters", "args", "input"}
 
 // ParseToolCalls extracts tool calls from the raw string output of the model.
-// The model is instructed to output tool calls in markdown blocks e.g. ```tool_call\n{...}\n```.
-// This function parses those blocks, removes them from the text, and returns the cleaned text along with structured ToolCalls.
+// It accepts tool_call, tool-call, function_call, and json fences, plus bare
+// JSON objects or arrays that look like calls, then removes the extracted
+// blocks from the returned text.
 func ParseToolCalls(text string) (string, []models.OpenAIToolCall) {
-	var toolCalls []models.OpenAIToolCall
-	matches := reToolCall.FindAllStringSubmatchIndex(text, -1)
+	clean, calls, ok := parseFencedToolCalls(text)
+	if ok {
+		return clean, calls
+	}
+	if clean, calls, ok := parseBareToolCalls(text); ok {
+		return clean, calls
+	}
+	return text, nil
+}
+
+func parseFencedToolCalls(text string) (string, []models.OpenAIToolCall, bool) {
+	matches := reToolFence.FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
-		return text, nil
+		return text, nil, false
 	}
 
-	var cleanParts []string
-	lastEnd := 0
+	var calls []models.OpenAIToolCall
+	firstStart := -1
+	found := false
 
 	for _, m := range matches {
-		cleanParts = append(cleanParts, text[lastEnd:m[0]])
-		lastEnd = m[1]
-
-		content := strings.TrimSpace(text[m[2]:m[3]])
-		var data struct {
-			Name      string `json:"name"`
-			Arguments any    `json:"arguments"`
+		tag := strings.ToLower(strings.ReplaceAll(text[m[2]:m[3]], "-", "_"))
+		var parsed []models.OpenAIToolCall
+		switch tag {
+		case "tool_call", "function_call":
+			parsed = extractToolCalls(text[m[4]:m[5]], false)
+		case "json":
+			parsed = extractToolCalls(text[m[4]:m[5]], true)
+		default:
+			continue
 		}
-		if err := json.Unmarshal([]byte(content), &data); err == nil && data.Name != "" {
-			var argsStr string
-			if str, ok := data.Arguments.(string); ok {
-				argsStr = str
-			} else if data.Arguments != nil {
-				b, _ := json.Marshal(data.Arguments)
-				argsStr = string(b)
-			} else {
-				argsStr = "{}"
-			}
-
-			toolCalls = append(toolCalls, models.OpenAIToolCall{
-				ID:   fmt.Sprintf("call_%s", RandHex(8)),
-				Type: "function",
-				Function: models.OpenAIToolCallFunction{
-					Name:      data.Name,
-					Arguments: argsStr,
-				},
-			})
+		if len(parsed) == 0 {
+			continue
 		}
+		if firstStart == -1 {
+			firstStart = m[0]
+		}
+		calls = append(calls, parsed...)
+		found = true
 	}
 
-	cleanParts = append(cleanParts, text[lastEnd:])
-	clean := strings.TrimSpace(strings.Join(cleanParts, ""))
-	return clean, toolCalls
+	if !found {
+		return text, nil, false
+	}
+	// Keep only prose that appeared before the first tool call. Anything the
+	// model writes after a call is usually an invented result and is dropped.
+	return strings.TrimSpace(text[:firstStart]), calls, true
+}
+
+func parseBareToolCalls(text string) (string, []models.OpenAIToolCall, bool) {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return text, nil, false
+	}
+	calls := extractToolCalls(trimmed, false)
+	if len(calls) == 0 {
+		return text, nil, false
+	}
+	return "", calls, true
+}
+
+func extractToolCalls(content string, requireArgs bool) []models.OpenAIToolCall {
+	content = strings.TrimSpace(content)
+	content = strings.TrimSuffix(content, "```")
+	if content == "" {
+		return nil
+	}
+
+	var payload any
+	if err := json.Unmarshal([]byte(content), &payload); err != nil {
+		return nil
+	}
+
+	var items []any
+	switch v := payload.(type) {
+	case map[string]any:
+		items = []any{v}
+	case []any:
+		items = v
+	default:
+		return nil
+	}
+
+	var calls []models.OpenAIToolCall
+	for _, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if fn, ok := m["function"].(map[string]any); ok {
+			m = fn
+		}
+		name, _ := m["name"].(string)
+		if name == "" {
+			continue
+		}
+
+		argsStr := "{}"
+		if rawArgs, ok := toolArguments(m); ok {
+			switch v := rawArgs.(type) {
+			case string:
+				if strings.TrimSpace(v) != "" {
+					argsStr = v
+				}
+			default:
+				if b, err := json.Marshal(v); err == nil {
+					argsStr = string(b)
+				}
+			}
+		} else if requireArgs {
+			continue
+		}
+
+		calls = append(calls, models.OpenAIToolCall{
+			ID:   fmt.Sprintf("call_%s", RandHex(8)),
+			Type: "function",
+			Function: models.OpenAIToolCallFunction{
+				Name:      name,
+				Arguments: argsStr,
+			},
+		})
+	}
+	return calls
+}
+
+func toolArguments(m map[string]any) (any, bool) {
+	for _, key := range toolArgumentKeys {
+		if v, ok := m[key]; ok && v != nil {
+			return v, true
+		}
+	}
+	return nil, false
 }
