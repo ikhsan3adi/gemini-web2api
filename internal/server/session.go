@@ -897,6 +897,7 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 			}
 			if retryErr != nil {
 				a.Logf("Corrective tool retry failed: %v", retryErr)
+				commit = false
 			} else {
 				text = retryText
 				newMeta = retryNewMeta

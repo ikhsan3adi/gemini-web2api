@@ -373,3 +373,35 @@ func TestCorrectiveRetryInputs(t *testing.T) {
 		t.Errorf("stateless meta = %+v, want zero", meta)
 	}
 }
+
+func TestResponsesTopLevelFunctionCallHistory(t *testing.T) {
+	app, stub := newSequenceApp(t, "done")
+
+	body := `{
+		"model": "gemini-4-hydrogen",
+		"input": [
+			{"role": "user", "content": "Read a.go"},
+			{"type": "function_call", "call_id": "call_a", "name": "read_file", "arguments": "{\"path\": \"a.go\"}"},
+			{"type": "function_call_output", "call_id": "call_a", "name": "read_file", "output": "package a"}
+		]
+	}`
+	req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer sk-test")
+	rec := httptest.NewRecorder()
+	app.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	bodies := stub.Bodies()
+	if len(bodies) != 1 {
+		t.Fatalf("expected 1 upstream request, got %d", len(bodies))
+	}
+	inner := decodeFReqInner(t, bodies[0])
+	if !strings.Contains(inner, "tool_call") || !strings.Contains(inner, "read_file") {
+		t.Errorf("prompt missing prior tool call: %s", inner)
+	}
+	if !strings.Contains(inner, "read_file call_a") {
+		t.Errorf("prompt missing tool result association: %s", inner)
+	}
+}
