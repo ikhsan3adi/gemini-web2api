@@ -22,7 +22,7 @@ This is a complete Go rewrite of the original [Python gemini-web2api](https://gi
 - **Multimodal (Vision)**: Fully supports sending images (`image_url` / base64) to Gemini using Scotty Resumable Upload protocol natively with built-in image compression.
 - **TLS Impersonation**: Built-in support to bypass Cloudflare/WAF by mimicking Chrome/Edge TLS fingerprints using `tls-client`.
 - **Tool Calling**: Full function calling support (OpenAI format).
-- **Multiple Models**: Gemini 4 Carbon, Neon, Argon and Hydrogen, plus legacy Flash, Thinking, Pro, Auto, and Lite models. Models available on your account roster are auto-registered at startup.
+- **Multiple Models**: Gemini Helium, Neon, Carbon and Argon, plus legacy Flash, Thinking, Pro, Auto, and Lite models. Models available on your account roster are auto-registered at startup.
 - **Thinking Depth**: Adjustable reasoning via `@think=N` suffix (0=deepest, 4=shallowest).
 - **Web Search**: Built-in internet access (Gemini's native search).
 - **High Performance**: Pure Go static binary with high concurrent SSE streaming throughput and minimal memory footprint.
@@ -201,16 +201,16 @@ Ordered from the strongest/newest frontier models down to lightweight and legacy
 | Model                            | Tier        | Description                                    | Output          |
 | -------------------------------- | ----------- | ---------------------------------------------- | --------------- |
 | `gemini-4-carbon`                | Ultra       | Long-horizon agentic reasoning (frontier)      | **~20k+ chars** |
-| `carbon`                         | Ultra       | Alias for gemini-4-carbon                      | **~20k+ chars** |
+| `carbon`, `gemini-carbon`        | Ultra       | Aliases for gemini-4-carbon                    | **~20k+ chars** |
 | `gemini-4-neon`                  | Pro / Ultra | Frontier reasoning and complex coding          | **~20k+ chars** |
-| `neon`                           | Pro / Ultra | Alias for gemini-4-neon                        | **~20k+ chars** |
+| `neon`, `gemini-neon`            | Pro / Ultra | Aliases for gemini-4-neon                      | **~20k+ chars** |
 | `gemini-4-argon`                 | Pro         | Efficient frontier reasoning for complex tasks | **~20k+ chars** |
 | `argon`, `gemini-4`              | Pro         | Aliases for gemini-4-argon                     | **~20k+ chars** |
-| `gemini-4-hydrogen`              | Free        | Everyday coding and agentic workflows          | ~12k chars      |
-| `hydrogen`                       | Free        | Alias for gemini-4-hydrogen                    | ~12k chars      |
-| `gemini-3.8-flash`               | Free        | Legacy everyday slot (now serves Hydrogen)     | ~12k chars      |
-| `gemini-3.7-flash`               | Free        | Legacy all-around model                        | ~12k chars      |
-| `gemini-3.6-flash`               | Free        | Default fallback model                         | ~12k chars      |
+| `gemini-helium`                  | Free        | Everyday help and agentic workflows            | ~12k chars      |
+| `helium`                         | Free        | Alias for gemini-helium                        | ~12k chars      |
+| `gemini-4-hydrogen`, `hydrogen`  | Free        | Legacy names for gemini-helium                 | ~12k chars      |
+| `gemini-3.8-flash`, `gemini-3.7-flash` | Free  | Legacy everyday slots (now serve Helium)       | ~12k chars      |
+| `gemini-3.6-flash`               | Free        | Default fallback model (served by Helium)      | ~12k chars      |
 | `gemini-3.5-flash`               | Free        | Alias for gemini-3.6-flash                     | ~12k chars      |
 | `gemini-3.1-pro`                 | Pro         | Legacy Pro slot (now serves Neon on Pro)       | ~12k chars      |
 | `gemini-3.5-flash-thinking`      | Free        | Extended thinking, longest output              | **~20k chars**  |
@@ -220,7 +220,7 @@ Ordered from the strongest/newest frontier models down to lightweight and legacy
 
 Models discovered from your account roster at startup (for example new Gemini variants not listed above) are registered automatically and appear in `/v1/models`; see [Dynamic Model Registration](#dynamic-model-registration).
 
-Gemini 4 models are routed through the web app's tier slots: Hydrogen maps to the everyday/fast slot, Neon to the Pro slot, and Carbon to the top-tier slot. On accounts without the required subscription the upstream may route a request to the next model available on that slot (for example the Carbon ticket resolves to Argon on non-Ultra accounts).
+Gemini 4 models are routed through the web app's tier slots: Helium (formerly Hydrogen) maps to the everyday/fast slot, Neon to the Pro slot, and Carbon to the top-tier slot. On accounts without the required subscription the upstream may route a request to the next model available on that slot (for example the Carbon ticket resolves to Auto on non-Ultra accounts). Signed-in Neon and Carbon requests carry the anti-hang payload slot (`inner[49]`) so they no longer stall until the request timeout. The value defaults to `0` and retries once with `no_hang_slot_fallback` (`40`) when upstream rejects it with `BardErrorInfo 1061`. Because upstream only honors the slot on temporary-chat requests, Neon, Carbon, and `gemini-3.1-pro` requests are always sent as temporary chats and are not saved to Gemini history.
 
 ### Thinking Depth
 
@@ -246,7 +246,7 @@ When authenticated with account cookies, the proxy dynamically queries Gemini's 
 
 #### Dynamic Model Registration
 
-Discovered models are also registered automatically as API model names derived from their upstream label: a roster entry displayed as `4 Hydrogen` becomes `gemini-4-hydrogen` (also callable as `4-hydrogen`). These names are listed by `/v1/models` and `/v1beta/models` and are usable in requests without code changes, so newly rolled-out variants work as soon as they appear in your account roster.
+Discovered models are also registered automatically as API model names derived from their upstream label: a roster entry displayed as `4 Hydrogen` becomes `gemini-4-hydrogen` (also callable as `4-hydrogen`), while newer descriptive rosters fall back to the category label, so `Helium` becomes `gemini-helium`. These names are listed by `/v1/models` and `/v1beta/models` and are usable in requests without code changes, so newly rolled-out variants work as soon as they appear in your account roster.
 
 - Static entries (the table above) always take precedence over discovered entries with the same name.
 - If the upstream routing ticket for a static model rotates, the roster entry with the same display label is used for the routing header automatically.
@@ -281,7 +281,7 @@ With cookies and `session_enabled: true`, the proxy keeps Gemini Web thread stat
 
 ## Optional: Cookie for Pro / Ultra Models
 
-Anonymous access covers the free-tier slots (`gemini-4-hydrogen` and legacy Flash/Lite), which currently resolve to Gemini 4 Hydrogen. `gemini-4-argon` requires **Google AI Pro**, `gemini-4-neon` requires **Pro / Ultra**, and `gemini-4-carbon` requires **Ultra**. Without an entitled cookie, requests still succeed but each tier slot resolves to the best model available on the account.
+Anonymous access covers the free-tier slots (`gemini-helium` and legacy Flash/Lite), which currently resolve to Gemini Helium. `gemini-4-argon` requires **Google AI Pro**, `gemini-4-neon` requires **Pro / Ultra**, and `gemini-4-carbon` requires **Ultra**. Without an entitled cookie, requests still succeed but each tier slot resolves to the best model available on the account.
 
 ```bash
 ./gemini-web2api --cookie-file gemini-auth.json
@@ -335,7 +335,7 @@ Example:
 
 `cookie_file` is optional when `cookie.json` is auto-detected; `xsrf_token` and `gemini_bl` are optional because they are discovered from the page. If authenticated requests keep returning HTTP 400 with an `xsrf` error, refresh Gemini Web, update `xsrf_token` manually, and make sure `auth_user` matches the `/u/<index>/` part of the browser URL.
 
-Model availability follows your account tier. A free account cookie authenticates normally, but the Pro/Ultra slots resolve to free-tier models (for example the everyday slot serves Gemini 4 Hydrogen).
+Model availability follows your account tier. A free account cookie authenticates normally, but the Pro/Ultra slots resolve to free-tier models (for example the everyday slot serves Gemini Helium).
 
 ## Configuration
 
@@ -356,6 +356,9 @@ Create `config.json` in the same directory:
   "proxy": null,
   "impersonate": null,
   "log_requests": true,
+  "temporary_chats": false,
+  "no_hang_slot": 0,
+  "no_hang_slot_fallback": 40,
   "session_enabled": true,
   "max_context_tokens": 1000000,
   "session_rollover_ratio": 0.85,

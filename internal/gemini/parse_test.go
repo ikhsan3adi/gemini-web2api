@@ -44,9 +44,21 @@ func TestCleanText(t *testing.T) {
 }
 
 func TestIsBardError(t *testing.T) {
-	raw := "something BardErrorInfo [1024] happened"
-	code, ok := IsBardError(raw)
-	if !ok || code != "1024" {
-		t.Errorf("IsBardError got (%q, %t), want (\"1024\", true)", code, ok)
+	tests := []struct {
+		raw  string
+		code string
+		ok   bool
+	}{
+		{raw: "something BardErrorInfo [1024] happened", code: "1024", ok: true},
+		// Serialized google.rpc.Status form used by the live 1061 response.
+		{raw: `["type.googleapis.com/assistant.boq.bard.application.BardErrorInfo",[1061,null,"Gemini isn't available for your account. (1061)"]]`, code: "1061", ok: true},
+		{raw: "no error here"},
+	}
+
+	for _, tt := range tests {
+		code, ok := IsBardError(tt.raw)
+		if ok != tt.ok || code != tt.code {
+			t.Errorf("IsBardError(%q) = (%q, %t), want (%q, %t)", tt.raw, code, ok, tt.code, tt.ok)
+		}
 	}
 }

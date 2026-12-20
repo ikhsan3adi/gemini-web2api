@@ -47,17 +47,29 @@ var MODELS = map[string]Model{
 		Header: "95a4c0abcba24364",
 		Desc:   "Alias for gemini-4-argon",
 	},
+	"gemini-helium": {
+		Mode:   1,
+		Think:  4,
+		Header: "56fdd199312815e2",
+		Desc:   "Everyday help and agentic workflows (Gemini Helium, formerly 4 Hydrogen)",
+	},
+	"helium": {
+		Mode:   1,
+		Think:  4,
+		Header: "56fdd199312815e2",
+		Desc:   "Alias for gemini-helium",
+	},
 	"gemini-4-hydrogen": {
 		Mode:   1,
 		Think:  4,
 		Header: "56fdd199312815e2",
-		Desc:   "Everyday coding and agentic workflows (Gemini 4 Hydrogen)",
+		Desc:   "Alias for gemini-helium (upstream renamed Hydrogen to Helium)",
 	},
 	"hydrogen": {
 		Mode:   1,
 		Think:  4,
 		Header: "56fdd199312815e2",
-		Desc:   "Alias for gemini-4-hydrogen",
+		Desc:   "Alias for gemini-helium",
 	},
 	"gemini-4-carbon": {
 		Mode:   8,
@@ -66,6 +78,12 @@ var MODELS = map[string]Model{
 		Desc:   "Long-horizon agentic reasoning (Gemini 4 Carbon, Ultra accounts)",
 	},
 	"carbon": {
+		Mode:   8,
+		Think:  4,
+		Header: "f44d2958d1f0189a",
+		Desc:   "Alias for gemini-4-carbon",
+	},
+	"gemini-carbon": {
 		Mode:   8,
 		Think:  4,
 		Header: "f44d2958d1f0189a",
@@ -83,25 +101,35 @@ var MODELS = map[string]Model{
 		Header: "e6fa609c3fa255c0",
 		Desc:   "Alias for gemini-4-neon",
 	},
+	"gemini-neon": {
+		Mode:   3,
+		Think:  4,
+		Header: "e6fa609c3fa255c0",
+		Desc:   "Alias for gemini-4-neon",
+	},
 	"gemini-3.8-flash": {
-		Mode:  1,
-		Think: 4,
-		Desc:  "Latest all-around model (Gemini 3.8 Flash)",
+		Mode:   1,
+		Think:  4,
+		Header: "56fdd199312815e2",
+		Desc:   "Legacy everyday slot, now served by Gemini Helium",
 	},
 	"gemini-3.7-flash": {
-		Mode:  1,
-		Think: 4,
-		Desc:  "All-around model (Gemini 3.7 Flash)",
+		Mode:   1,
+		Think:  4,
+		Header: "56fdd199312815e2",
+		Desc:   "Alias for gemini-3.8-flash (now served by Gemini Helium)",
 	},
 	"gemini-3.6-flash": {
-		Mode:  1,
-		Think: 4,
-		Desc:  "All-around model (Gemini 3.6 Flash)",
+		Mode:   1,
+		Think:  4,
+		Header: "56fdd199312815e2",
+		Desc:   "Default fallback model, now served by Gemini Helium",
 	},
 	"gemini-3.5-flash": {
-		Mode:  1,
-		Think: 4,
-		Desc:  "Alias for gemini-3.6-flash (backend upgraded)",
+		Mode:   1,
+		Think:  4,
+		Header: "56fdd199312815e2",
+		Desc:   "Alias for gemini-3.6-flash (now served by Gemini Helium)",
 	},
 	"gemini-3.5-flash-thinking": {
 		Mode:  2,
@@ -218,16 +246,48 @@ func lookupDynamic(modelName string, dynamic []DynamicModel) (DynamicModel, bool
 
 // DynamicNameFromDisplay converts an upstream display label such as "4 Hydrogen"
 // or "3.8 Flash" into an API model name like "gemini-4-hydrogen".
+// Labels without a numeric generation ("Neon", "Helium", "Auto") become
+// "gemini-<label>" so newer roster entries still register automatically.
 func DynamicNameFromDisplay(display string) (string, bool) {
 	fields := strings.Fields(strings.TrimSpace(display))
-	if len(fields) != 2 {
+	if len(fields) == 0 || len(fields) > 2 {
 		return "", false
 	}
-	version := fields[0]
-	if version[0] < '0' || version[0] > '9' {
+	if fields[0][0] < '0' || fields[0][0] > '9' {
+		if len(fields) == 1 {
+			return slugModelName(fields[0]), true
+		}
 		return "", false
 	}
 	label := strings.ToLower(fields[1])
 	label = strings.ReplaceAll(label, " ", "-")
-	return "gemini-" + version + "-" + label, true
+	return "gemini-" + fields[0] + "-" + label, true
+}
+
+func slugModelName(label string) string {
+	label = strings.ToLower(strings.TrimSpace(label))
+	label = strings.ReplaceAll(label, " ", "-")
+	return "gemini-" + label
+}
+
+// DynamicNameFromModel picks the roster field that carries a model label and
+// converts it to an API model name. A label with a generation prefix ("4
+// Hydrogen") wins because it is the most specific. Otherwise the category is
+// preferred, since roster displays can be descriptive ("Everyday help") while
+// the category holds the model name ("Helium").
+func DynamicNameFromModel(category, display string) (string, bool) {
+	for _, label := range []string{display, category} {
+		if hasGenerationPrefix(label) {
+			return DynamicNameFromDisplay(label)
+		}
+	}
+	if name, ok := DynamicNameFromDisplay(category); ok {
+		return name, true
+	}
+	return DynamicNameFromDisplay(display)
+}
+
+func hasGenerationPrefix(label string) bool {
+	fields := strings.Fields(strings.TrimSpace(label))
+	return len(fields) == 2 && fields[0][0] >= '0' && fields[0][0] <= '9'
 }

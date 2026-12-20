@@ -2,6 +2,7 @@ package gemini
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -249,6 +250,37 @@ func (c *Client) prepareRequestConfig() (config.Config, CookieInfo) {
 	return cfg, cookieInfo
 }
 
+// applyNoHangSlot keeps paid routing modes from stalling upstream. Neon (mode 3)
+// and Carbon (mode 8) intermittently hang on signed-in sessions unless inner[49]
+// is filled and the request is marked temporary. Slot 0 is what the web client
+// sends and what Workspace accounts accept; personal accounts may need 40,
+// which is why the mode is retried with the fallback value when the first choice
+// is rejected. The bool reports whether temporary flags are required.
+func applyNoHangSlot(signedIn bool, mode int) bool {
+	if !signedIn || (mode != 3 && mode != 8) {
+		return false
+	}
+	return true
+}
+
+// isNoHangRetryable reports whether a failed attempt may have used the wrong
+// anti-hang slot value. Upstream rejects a mismatched value either immediately
+// with BardErrorInfo 1061 or by not answering at all until the client timeout.
+func isNoHangRetryable(err error) bool {
+	var ue *UpstreamError
+	if !errors.As(err, &ue) {
+		return false
+	}
+	switch ue.Kind {
+	case "bard":
+		return strings.Contains(ue.Msg, "BardErrorInfo [1061]")
+	case "transport":
+		return strings.Contains(ue.Msg, "timeout") || strings.Contains(ue.Msg, "deadline")
+	default:
+		return false
+	}
+}
+
 func (c *Client) refreshSessionOnStatus(status int, cfg *config.Config, cookieInfo CookieInfo) bool {
 	if status != http.StatusMethodNotAllowed && status != http.StatusBadRequest {
 		return false
@@ -285,6 +317,16 @@ func (c *Client) GenerateWithMeta(prompt string, opt ModelOptions, fileRefs []st
 	extra[59] = reqUUID
 
 	modelHdr, effectiveMode := c.resolveModelHeader(opt, reqUUID)
+	noHang := applyNoHangSlot(cookieInfo.Cookie != "", effectiveMode)
+	if noHang {
+		// Upstream only honors the anti-hang slot on temporary-chat requests.
+		// This is required for Neon/Carbon routing and unavoidably turns off
+		// Gemini-side history persistence for those requests.
+		cfg.TemporaryChats = true
+		if _, set := extra[49]; !set {
+			extra[49] = c.Cfg.NoHangSlot
+		}
+	}
 	bodyStr := BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
 	reqURL := BuildURL(cfg, c.CurrentBL())
 	headers := c.buildHeaders()
@@ -296,6 +338,7 @@ func (c *Client) GenerateWithMeta(prompt string, opt ModelOptions, fileRefs []st
 	}
 
 	blRefreshed := false
+	noHangSwitched := false
 	var lastErr error
 
 	for attempt := 0; attempt < c.Cfg.RetryAttempts; attempt++ {
@@ -308,6 +351,16 @@ func (c *Client) GenerateWithMeta(prompt string, opt ModelOptions, fileRefs []st
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
 			lastErr = &UpstreamError{Kind: "transport", Msg: err.Error()}
+			if noHang && !noHangSwitched && isNoHangRetryable(lastErr) {
+				// A timeout with the first slot value is the known per-account
+				// mismatch; retry once with the alternate value before giving up.
+				c.Logf("No-hang slot %d failed; retrying with %d", c.Cfg.NoHangSlot, c.Cfg.NoHangSlotFallback)
+				extra[49] = c.Cfg.NoHangSlotFallback
+				bodyStr = BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
+				noHangSwitched = true
+				attempt--
+				continue
+			}
 		} else {
 			if err := c.triageStatus(resp); err != nil {
 				_ = resp.Body.Close()
@@ -332,6 +385,14 @@ func (c *Client) GenerateWithMeta(prompt string, opt ModelOptions, fileRefs []st
 					text, newMeta, err := ExtractResponseWithMeta(string(rawBytes))
 					if err != nil {
 						lastErr = &UpstreamError{Kind: "bard", Msg: err.Error()}
+						if noHang && !noHangSwitched && isNoHangRetryable(lastErr) {
+							c.Logf("No-hang slot %d rejected; retrying with %d", c.Cfg.NoHangSlot, c.Cfg.NoHangSlotFallback)
+							extra[49] = c.Cfg.NoHangSlotFallback
+							bodyStr = BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
+							noHangSwitched = true
+							attempt--
+							continue
+						}
 					} else {
 						return text, newMeta, nil
 					}
@@ -368,6 +429,16 @@ func (c *Client) GenerateStreamWithMeta(prompt string, opt ModelOptions, fileRef
 	extra[59] = reqUUID
 
 	modelHdr, effectiveMode := c.resolveModelHeader(opt, reqUUID)
+	noHang := applyNoHangSlot(cookieInfo.Cookie != "", effectiveMode)
+	if noHang {
+		// Upstream only honors the anti-hang slot on temporary-chat requests.
+		// This is required for Neon/Carbon routing and unavoidably turns off
+		// Gemini-side history persistence for those requests.
+		cfg.TemporaryChats = true
+		if _, set := extra[49]; !set {
+			extra[49] = c.Cfg.NoHangSlot
+		}
+	}
 	bodyStr := BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
 	reqURL := BuildURL(cfg, c.CurrentBL())
 	headers := c.buildHeaders()
@@ -379,6 +450,7 @@ func (c *Client) GenerateStreamWithMeta(prompt string, opt ModelOptions, fileRef
 	}
 
 	blRefreshed := false
+	noHangSwitched := false
 	parser := NewStreamParser()
 	var lastErr error
 
@@ -394,6 +466,14 @@ func (c *Client) GenerateStreamWithMeta(prompt string, opt ModelOptions, fileRef
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
 			lastErr = &UpstreamError{Kind: "transport", Msg: err.Error()}
+			if noHang && !noHangSwitched && isNoHangRetryable(lastErr) {
+				c.Logf("No-hang slot %d failed; retrying stream with %d", c.Cfg.NoHangSlot, c.Cfg.NoHangSlotFallback)
+				extra[49] = c.Cfg.NoHangSlotFallback
+				bodyStr = BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
+				noHangSwitched = true
+				attempt--
+				continue
+			}
 		} else {
 			if err := c.triageStatus(resp); err != nil {
 				_ = resp.Body.Close()
@@ -417,6 +497,14 @@ func (c *Client) GenerateStreamWithMeta(prompt string, opt ModelOptions, fileRef
 				}
 				if isClientDisconnect(err) {
 					return SessionMeta{}, err
+				}
+				if noHang && !noHangSwitched && isNoHangRetryable(err) {
+					c.Logf("No-hang slot %d rejected; retrying stream with %d", c.Cfg.NoHangSlot, c.Cfg.NoHangSlotFallback)
+					extra[49] = c.Cfg.NoHangSlotFallback
+					bodyStr = BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
+					noHangSwitched = true
+					attempt--
+					continue
 				}
 				lastErr = err
 			}

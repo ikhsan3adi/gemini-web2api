@@ -295,7 +295,7 @@ func (c *Client) resolveModelHeader(opt ModelOptions, reqUUID string) (string, i
 		// The upstream ticket for this model may have rotated; fall back to the
 		// roster entry whose display label maps to the same model name.
 		for i := range roster {
-			name, ok := models.DynamicNameFromDisplay(roster[i].Display)
+			name, ok := models.DynamicNameFromModel(roster[i].Category, roster[i].Display)
 			if ok && name == opt.ModelName {
 				target = &roster[i]
 				break
