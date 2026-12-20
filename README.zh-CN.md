@@ -1,4 +1,4 @@
-<!-- markdown-translator:e8e6fe44131b725b2c18f2d07031a493edfeec877c2784e5f37d537686f9dc4a -->
+<!-- markdown-translator:9f45090e7cb44a7b15fe94a999f50fa053de616ca2862db828a8c0c444692930 -->
 # Gemini-web2api
 
 <p align="center">
@@ -122,6 +122,23 @@ docker compose up -d
 
 > **笔记**：如果您得到空回复（`content: null`）使用 Docker 的默认桥接网络，切换到主机网络：`docker run --network host ...`或添加`network_mode: host`在您的撰写文件中。这是由 Gemini 的上游拒绝来自某些 Docker NAT IP 范围的请求造成的。
 
+### 5. 在后台运行（二进制）
+
+二进制文件可以自行分离，因此没有终端、systemd 单元或`nohup`是必须的：
+
+```bash
+./gemini-web2api --port 8081 --background   # or -d
+```
+
+它打印子 PID 和日志路径，写入 pid 文件，然后退出。日志转到`~/.config/gemini-web2api/gemini-web2api.log`默认情况下。
+
+```bash
+./gemini-web2api --status    # Running (pid ...) / Not running
+./gemini-web2api --stop      # SIGTERM, graceful shutdown
+```
+
+覆盖路径`--pid-file`和`--log-file`，或将两个默认值移到其他地方`GEMINI_WEB2API_STATE_DIR`。当记录的进程处于活动状态时，启动两次将被拒绝。 Windows 上不支持后台模式；在那里使用服务管理器或计划任务。
+
 ## 客户端配置
 
 ### Cherry Studio / ChatBox / 任何 OpenAI 客户端
@@ -200,7 +217,7 @@ gemini
 从最强大/最新的前沿模型到轻量级和遗留别名。
 
 |型号|等级 |描述 |输出|
-| -------------------------------- | ----------- | ---------------------------------------------------------- | ---------------- |
+| -------------------------------------------------- | ----------- | ---------------------------------------------------------- | ---------------- |
 |`gemini-4-carbon`|超|长视野主体推理（前沿）|**~20k+ 字符**|
 |`carbon`,`gemini-carbon`|超| Gemini-4-carbon 的别名 |**~20k+ 字符**|
 |`gemini-4-neon`|专业/超|前沿推理与复杂编码 |**~20k+ 字符**|

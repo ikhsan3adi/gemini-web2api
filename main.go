@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -39,11 +40,64 @@ func main() {
 	proxyFlag := flag.String("proxy", "", "HTTP proxy URL")
 	impersonateFlag := flag.String("impersonate", "", "TLS impersonation profile")
 	versionFlag := flag.Bool("version", false, "Show version")
+	backgroundFlag := flag.Bool("background", false, "Run detached in the background (alias: -d)")
+	shortBackgroundFlag := flag.Bool("d", false, "Run detached in the background")
+	foregroundFlag := flag.Bool("foreground", false, "Internal: mark the process as the detached child")
+	stopFlag := flag.Bool("stop", false, "Stop the background process recorded in the pid file")
+	statusFlag := flag.Bool("status", false, "Report whether the background process is running")
+	pidFileFlag := flag.String("pid-file", "", "Pid file path (default ~/.config/gemini-web2api/gemini-web2api.pid)")
+	logFileFlag := flag.String("log-file", "", "Background log file path (default ~/.config/gemini-web2api/gemini-web2api.log)")
 	flag.Parse()
 
 	if *versionFlag {
 		fmt.Printf("gemini-web2api %s\n", currentVersion)
 		os.Exit(0)
+	}
+
+	stateDir := defaultStateDir()
+	pidFile := *pidFileFlag
+	if pidFile == "" {
+		pidFile = filepath.Join(stateDir, "gemini-web2api.pid")
+	}
+	logFile := *logFileFlag
+	if logFile == "" {
+		logFile = filepath.Join(stateDir, "gemini-web2api.log")
+	}
+
+	if *stopFlag {
+		if err := stopProcess(pidFile); err != nil {
+			log.Fatalf("%v", err)
+		}
+		fmt.Printf("Stopped background process (pid file %s)\n", pidFile)
+		return
+	}
+	if *statusFlag {
+		if pid, ok := processStatus(pidFile); ok {
+			fmt.Printf("Running (pid %d, pid file %s)\n", pid, pidFile)
+			return
+		}
+		fmt.Println("Not running")
+		os.Exit(1)
+	}
+
+	background := *backgroundFlag || *shortBackgroundFlag
+	if background && !*foregroundFlag {
+		if pid, ok := processStatus(pidFile); ok {
+			log.Fatalf("Already running in the background (pid %d, pid file %s)", pid, pidFile)
+		}
+		pid, err := daemonize(pidFile, logFile)
+		if err != nil {
+			log.Fatalf("Failed to start in background: %v", err)
+		}
+		fmt.Printf("Started in background (pid %d)\n  Log: %s\n  Pid: %s\n  Stop: gemini-web2api --stop\n", pid, logFile, pidFile)
+		return
+	}
+	if *foregroundFlag {
+		if err := writePidFile(pidFile, os.Getpid()); err != nil {
+			log.Printf("Warning: failed to write pid file: %v", err)
+		} else {
+			defer removePidFile(pidFile)
+		}
 	}
 
 	configPath := *configFlag
