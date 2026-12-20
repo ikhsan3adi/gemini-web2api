@@ -38,7 +38,7 @@ func dynamicModelsFrom(discovered []gemini.DiscoveredModel) []models.DynamicMode
 	out := make([]models.DynamicModel, 0, len(discovered))
 	seen := make(map[string]bool, len(discovered))
 	for _, dm := range discovered {
-		name, ok := models.DynamicNameFromDisplay(dm.Display)
+		name, ok := models.DynamicNameFromModel(dm.Category, dm.Display)
 		if !ok {
 			continue
 		}

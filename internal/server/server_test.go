@@ -237,11 +237,13 @@ func TestModelHeaders(t *testing.T) {
 
 func TestDynamicModelsFrom(t *testing.T) {
 	discovered := []gemini.DiscoveredModel{
-		{ID: "56fdd199312815e2", Display: "4 Hydrogen", Desc: "", Number: 1},
+		{ID: "56fdd199312815e2", Category: "Helium", Display: "Everyday help", Desc: "", Number: 1},
 		{ID: "krypton-ticket", Display: "4 Krypton", Desc: "rare gas", Number: 8},
 		{ID: "xenon-ticket", Display: "4 Xenon", Desc: "", Number: 8},
 		{ID: "xenon-duplicate", Display: "4 Xenon", Desc: "", Number: 8},
+		{ID: "radon-ticket", Category: "Radon", Display: "Deeper analysis", Desc: "Radon", Number: 3},
 		{ID: "unknown", Display: "weird label", Desc: "", Number: 1},
+		{ID: "no-label", Display: "Everyday help", Desc: "", Number: 1},
 	}
 
 	got := dynamicModelsFrom(discovered)
@@ -251,8 +253,8 @@ func TestDynamicModelsFrom(t *testing.T) {
 		byName[dm.Name] = dm
 	}
 
-	if _, ok := byName["gemini-4-hydrogen"]; ok {
-		t.Error("static Hydrogen entry must take precedence over discovered model")
+	if _, ok := byName["gemini-helium"]; ok {
+		t.Error("static Helium entry must take precedence over discovered model")
 	}
 	if _, ok := byName["gemini-4-krypton"]; !ok {
 		t.Fatal("expected gemini-4-krypton from discovery")
@@ -266,7 +268,10 @@ func TestDynamicModelsFrom(t *testing.T) {
 	if byName["gemini-4-xenon"].Desc != "4 Xenon" {
 		t.Errorf("expected display fallback description, got %q", byName["gemini-4-xenon"].Desc)
 	}
-	if len(got) != 2 {
-		t.Errorf("expected 2 dynamic models after dedupe/filter, got %d: %+v", len(got), got)
+	if byName["gemini-radon"].Ticket != "radon-ticket" || byName["gemini-radon"].Mode != 3 {
+		t.Errorf("expected category-named discovery entry, got %+v", byName["gemini-radon"])
+	}
+	if len(got) != 3 {
+		t.Errorf("expected 3 dynamic models after dedupe/filter, got %d: %+v", len(got), got)
 	}
 }

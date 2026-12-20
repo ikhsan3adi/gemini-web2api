@@ -21,6 +21,7 @@ func TestResolve(t *testing.T) {
 			wantName:     "gemini-3.6-flash",
 			wantMode:     1,
 			wantThink:    4,
+			wantHeader:   "56fdd199312815e2",
 			wantFallback: false,
 			wantErr:      false,
 		},
@@ -30,6 +31,27 @@ func TestResolve(t *testing.T) {
 			wantName:     "gemini-3.8-flash",
 			wantMode:     1,
 			wantThink:    4,
+			wantHeader:   "56fdd199312815e2",
+			wantFallback: false,
+			wantErr:      false,
+		},
+		{
+			input:        "gemini-helium",
+			defaultName:  "gemini-3.6-flash",
+			wantName:     "gemini-helium",
+			wantMode:     1,
+			wantThink:    4,
+			wantHeader:   "56fdd199312815e2",
+			wantFallback: false,
+			wantErr:      false,
+		},
+		{
+			input:        "helium",
+			defaultName:  "gemini-3.6-flash",
+			wantName:     "helium",
+			wantMode:     1,
+			wantThink:    4,
+			wantHeader:   "56fdd199312815e2",
 			wantFallback: false,
 			wantErr:      false,
 		},
@@ -94,6 +116,26 @@ func TestResolve(t *testing.T) {
 			wantErr:      false,
 		},
 		{
+			input:        "gemini-neon",
+			defaultName:  "gemini-3.6-flash",
+			wantName:     "gemini-neon",
+			wantMode:     3,
+			wantThink:    4,
+			wantHeader:   "e6fa609c3fa255c0",
+			wantFallback: false,
+			wantErr:      false,
+		},
+		{
+			input:        "gemini-carbon",
+			defaultName:  "gemini-3.6-flash",
+			wantName:     "gemini-carbon",
+			wantMode:     8,
+			wantThink:    4,
+			wantHeader:   "f44d2958d1f0189a",
+			wantFallback: false,
+			wantErr:      false,
+		},
+		{
 			input:        "neon@think=2",
 			defaultName:  "gemini-3.6-flash",
 			wantName:     "neon",
@@ -128,6 +170,7 @@ func TestResolve(t *testing.T) {
 			wantName:     "gemini-3.6-flash",
 			wantMode:     1,
 			wantThink:    0,
+			wantHeader:   "56fdd199312815e2",
 			wantFallback: false,
 			wantErr:      false,
 		},
@@ -137,6 +180,7 @@ func TestResolve(t *testing.T) {
 			wantName:     "gemini-3.6-flash",
 			wantMode:     1,
 			wantThink:    4,
+			wantHeader:   "56fdd199312815e2",
 			wantFallback: true,
 			wantErr:      false,
 		},
@@ -259,8 +303,12 @@ func TestDynamicNameFromDisplay(t *testing.T) {
 		{display: "3.8 Flash", want: "gemini-3.8-flash", ok: true},
 		{display: "3.5 Flash-Lite", want: "gemini-3.5-flash-lite", ok: true},
 		{display: " 4  Neon ", want: "gemini-4-neon", ok: true},
+		{display: "Helium", want: "gemini-helium", ok: true},
+		{display: "Neon", want: "gemini-neon", ok: true},
+		{display: "Auto", want: "gemini-auto", ok: true},
 		{display: "", ok: false},
-		{display: "Weird", ok: false},
+		{display: "Weird", want: "gemini-weird", ok: true},
+		{display: "Everyday help", ok: false},
 		{display: "X 4", ok: false},
 	}
 
@@ -268,6 +316,28 @@ func TestDynamicNameFromDisplay(t *testing.T) {
 		got, ok := DynamicNameFromDisplay(tt.display)
 		if ok != tt.ok || got != tt.want {
 			t.Errorf("DynamicNameFromDisplay(%q) = (%q, %v), want (%q, %v)", tt.display, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+func TestDynamicNameFromModel(t *testing.T) {
+	tests := []struct {
+		category string
+		display  string
+		want     string
+		ok       bool
+	}{
+		{category: "Helium", display: "Everyday help", want: "gemini-helium", ok: true},
+		{category: "Neon", display: "Deeper analysis", want: "gemini-neon", ok: true},
+		{category: "", display: "4 Krypton", want: "gemini-4-krypton", ok: true},
+		{category: "Auto", display: "Adapts to your needs", want: "gemini-auto", ok: true},
+		{category: "", display: "Everyday help", ok: false},
+	}
+
+	for _, tt := range tests {
+		got, ok := DynamicNameFromModel(tt.category, tt.display)
+		if ok != tt.ok || got != tt.want {
+			t.Errorf("DynamicNameFromModel(%q, %q) = (%q, %v), want (%q, %v)", tt.category, tt.display, got, ok, tt.want, tt.ok)
 		}
 	}
 }

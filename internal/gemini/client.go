@@ -249,6 +249,21 @@ func (c *Client) prepareRequestConfig() (config.Config, CookieInfo) {
 	return cfg, cookieInfo
 }
 
+// applyNoHangSlot keeps paid routing modes from stalling upstream. Neon (mode 3)
+// and Carbon (mode 8) intermittently hang on signed-in sessions unless inner[49]
+// is filled and the request is marked temporary. Slot 0 is the value the web
+// client sends and the only one accepted by Workspace accounts, which reject 40
+// with BardErrorInfo 1061. The bool reports whether temporary flags are required.
+func applyNoHangSlot(extra map[int]any, signedIn bool, mode int) bool {
+	if !signedIn || (mode != 3 && mode != 8) {
+		return false
+	}
+	if _, set := extra[49]; !set {
+		extra[49] = 0
+	}
+	return true
+}
+
 func (c *Client) refreshSessionOnStatus(status int, cfg *config.Config, cookieInfo CookieInfo) bool {
 	if status != http.StatusMethodNotAllowed && status != http.StatusBadRequest {
 		return false
@@ -285,6 +300,10 @@ func (c *Client) GenerateWithMeta(prompt string, opt ModelOptions, fileRefs []st
 	extra[59] = reqUUID
 
 	modelHdr, effectiveMode := c.resolveModelHeader(opt, reqUUID)
+	if applyNoHangSlot(extra, cookieInfo.Cookie != "", effectiveMode) {
+		// Upstream only honors the anti-hang slot on temporary-chat requests.
+		cfg.TemporaryChats = true
+	}
 	bodyStr := BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
 	reqURL := BuildURL(cfg, c.CurrentBL())
 	headers := c.buildHeaders()
@@ -368,6 +387,10 @@ func (c *Client) GenerateStreamWithMeta(prompt string, opt ModelOptions, fileRef
 	extra[59] = reqUUID
 
 	modelHdr, effectiveMode := c.resolveModelHeader(opt, reqUUID)
+	if applyNoHangSlot(extra, cookieInfo.Cookie != "", effectiveMode) {
+		// Upstream only honors the anti-hang slot on temporary-chat requests.
+		cfg.TemporaryChats = true
+	}
 	bodyStr := BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
 	reqURL := BuildURL(cfg, c.CurrentBL())
 	headers := c.buildHeaders()
