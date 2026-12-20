@@ -271,14 +271,23 @@ func slugModelName(label string) string {
 }
 
 // DynamicNameFromModel picks the roster field that carries a model label and
-// converts it to an API model name. The display field is preferred because it
-// keeps the generation prefix ("4 Hydrogen"); the category is the fallback for
-// newer entries whose display is descriptive ("Everyday help").
+// converts it to an API model name. A label with a generation prefix ("4
+// Hydrogen") wins because it is the most specific. Otherwise the category is
+// preferred, since roster displays can be descriptive ("Everyday help") while
+// the category holds the model name ("Helium").
 func DynamicNameFromModel(category, display string) (string, bool) {
 	for _, label := range []string{display, category} {
-		if name, ok := DynamicNameFromDisplay(label); ok {
-			return name, true
+		if hasGenerationPrefix(label) {
+			return DynamicNameFromDisplay(label)
 		}
 	}
-	return "", false
+	if name, ok := DynamicNameFromDisplay(category); ok {
+		return name, true
+	}
+	return DynamicNameFromDisplay(display)
+}
+
+func hasGenerationPrefix(label string) bool {
+	fields := strings.Fields(strings.TrimSpace(label))
+	return len(fields) == 2 && fields[0][0] >= '0' && fields[0][0] <= '9'
 }

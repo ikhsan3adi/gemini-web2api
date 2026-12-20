@@ -22,6 +22,8 @@ type Config struct {
 	APIKeys                []string `json:"api_keys"`
 	Impersonate            string   `json:"impersonate"`
 	TemporaryChats         bool     `json:"temporary_chats"`
+	NoHangSlot             int      `json:"no_hang_slot"`
+	NoHangSlotFallback     int      `json:"no_hang_slot_fallback"`
 	SessionEnabled         bool     `json:"session_enabled"`
 	MaxContextTokens       int      `json:"max_context_tokens"`
 	SessionRolloverRatio   float64  `json:"session_rollover_ratio"`
@@ -48,6 +50,8 @@ func Default() Config {
 		APIKeys:                []string{},
 		Impersonate:            "",
 		TemporaryChats:         false,
+		NoHangSlot:             0,
+		NoHangSlotFallback:     40,
 		SessionEnabled:         true,
 		MaxContextTokens:       1000000,
 		SessionRolloverRatio:   0.85,
@@ -88,6 +92,8 @@ func Load(path string) (Config, error) {
 		APIKeys                *[]string `json:"api_keys"`
 		Impersonate            *string   `json:"impersonate"`
 		TemporaryChats         *bool     `json:"temporary_chats"`
+		NoHangSlot             *int      `json:"no_hang_slot"`
+		NoHangSlotFallback     *int      `json:"no_hang_slot_fallback"`
 		SessionEnabled         *bool     `json:"session_enabled"`
 		MaxContextTokens       *int      `json:"max_context_tokens"`
 		SessionRolloverRatio   *float64  `json:"session_rollover_ratio"`
@@ -145,6 +151,12 @@ func Load(path string) (Config, error) {
 	}
 	if aux.TemporaryChats != nil {
 		cfg.TemporaryChats = *aux.TemporaryChats
+	}
+	if aux.NoHangSlot != nil && *aux.NoHangSlot >= 0 {
+		cfg.NoHangSlot = *aux.NoHangSlot
+	}
+	if aux.NoHangSlotFallback != nil && *aux.NoHangSlotFallback >= 0 {
+		cfg.NoHangSlotFallback = *aux.NoHangSlotFallback
 	}
 	if aux.SessionEnabled != nil {
 		cfg.SessionEnabled = *aux.SessionEnabled

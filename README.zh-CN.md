@@ -1,4 +1,4 @@
-<!-- markdown-translator:6c9f0ad3a7179129ecda9bbeb0f0c7f5c6567189f1b0e6d5b28d138e0b74f746 -->
+<!-- markdown-translator:e8e6fe44131b725b2c18f2d07031a493edfeec877c2784e5f37d537686f9dc4a -->
 # Gemini-web2api
 
 <p align="center">
@@ -202,15 +202,15 @@ gemini
 |型号|等级 |描述 |输出|
 | -------------------------------- | ----------- | ---------------------------------------------------------- | ---------------- |
 |`gemini-4-carbon`|超|长视野主体推理（前沿）|**~20k+ 字符**|
-|`carbon`|超| gemini-4-carbon 的别名 |**~20k+ 字符**|
+|`carbon`,`gemini-carbon`|超| Gemini-4-carbon 的别名 |**~20k+ 字符**|
 |`gemini-4-neon`|专业/超|前沿推理与复杂编码 |**~20k+ 字符**|
-|`neon`|专业/超| Gemini-4-neon 的别名 |**~20k+ 字符**|
+|`neon`,`gemini-neon`|专业/超| Gemini-4-neon 的别名 |**~20k+ 字符**|
 |`gemini-4-argon`|专业|复杂任务的高效前沿推理 |**~20k+ 字符**|
 |`argon`,`gemini-4`|专业| Gemini-4-argon 的别名 |**~20k+ 字符**|
 |`gemini-helium`|免费|日常帮助和代理工作流程 |约 12k 个字符 |
 |`helium`|免费|双子座氦的别名 |约 12k 个字符 |
 |`gemini-4-hydrogen`,`hydrogen`|免费|双子座氦的传统名称 |约 12k 个字符 |
-|`gemini-3.8-flash`,`3.7-flash`|免费|传统的日常老虎机（现在提供氦气）|约 12k 个字符 |
+|`gemini-3.8-flash`,`gemini-3.7-flash`|免费|传统的日常老虎机（现在提供氦气）|约 12k 个字符 |
 |`gemini-3.6-flash`|免费|默认后备模型（由 Helium 提供） |约 12k 个字符 |
 |`gemini-3.5-flash`|免费| gemini-3.6-flash 的别名 |约 12k 个字符 |
 |`gemini-3.1-pro`|专业| Legacy Pro 老虎机（现在在 Pro 上提供 Neon）|约 12k 个字符 |
@@ -221,7 +221,7 @@ gemini
 
 启动时从您的帐户名册中发现的模型（例如上面未列出的新 Gemini 变体）会自动注册并显示在`/v1/models`;看[动态模型注册](#dynamic-model-registration).
 
-Gemini 4 模型通过网络应用程序的层级槽进行路由：氦气（以前称为氢）映射到日常/快速槽，霓虹灯映射到专业槽，碳映射到顶级槽。在没有所需订阅的帐户上，上游可能会将请求路由到该插槽上可用的下一个模型（例如，Carbon 票证在非 Ultra 帐户上解析为 Auto）。已登录的 Neon 和 Carbon 请求携带防挂起负载槽 (`inner[49]=0`）这样它们就不会再停滞直到请求超时。
+Gemini 4 模型通过网络应用程序的层级槽进行路由：氦气（以前称为氢）映射到日常/快速槽，霓虹灯映射到专业槽，碳映射到顶级槽。在没有所需订阅的帐户上，上游可能会将请求路由到该插槽上可用的下一个模型（例如，Carbon 票证在非 Ultra 帐户上解析为 Auto）。已登录的 Neon 和 Carbon 请求携带防挂起负载槽 (`inner[49]`）这样它们就不会再停滞直到请求超时。该值默认为`0`并重试一次`no_hang_slot_fallback`(`40`）当上游拒绝它时`BardErrorInfo 1061`。因为上游仅尊重临时聊天请求的插槽，Neon、Carbon 和`gemini-3.1-pro`请求始终作为临时聊天发送，不会保存到 Gemini 历史记录中。
 
 ### 思考深度
 
@@ -358,6 +358,9 @@ https://gemini.google.com/u/1/app/...
   "proxy": null,
   "impersonate": null,
   "log_requests": true,
+  "temporary_chats": false,
+  "no_hang_slot": 0,
+  "no_hang_slot_fallback": 40,
   "session_enabled": true,
   "max_context_tokens": 1000000,
   "session_rollover_ratio": 0.85,
