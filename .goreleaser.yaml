@@ -47,6 +47,9 @@ dockers:
       - go.mod
       - go.sum
       - main.go
+      - daemon.go
+      - daemon_unix.go
+      - daemon_windows.go
       - internal
     build_flag_templates:
       - "--label=org.opencontainers.image.created={{.Date}}"
