@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/ikhsan3adi/gemini-web2api/internal/accounts"
 	"github.com/ikhsan3adi/gemini-web2api/internal/format"
 	"github.com/ikhsan3adi/gemini-web2api/internal/gemini"
 	"github.com/ikhsan3adi/gemini-web2api/internal/models"
@@ -69,14 +70,6 @@ func (a *App) handleGoogleGenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fileRefs, err := a.uploadImages(images)
-	if err != nil {
-		a.Logf("Google API image upload error: %v", err)
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
-		return
-	}
-	a.Logf("Google API: model=%s stream=%t tools=%t prompt_len=%d images=%d", resolved.Name, stream, hasTools, len(prompt), len(fileRefs))
-
 	gemOpt := gemini.ModelOptions{
 		ModelName:   resolved.Name,
 		ModelID:     resolved.Mode,
@@ -85,59 +78,44 @@ func (a *App) handleGoogleGenerate(w http.ResponseWriter, r *http.Request) {
 		Extra:       resolved.Extra,
 	}
 
+	a.Logf("Google API: model=%s stream=%t tools=%t prompt_len=%d images=%d", resolved.Name, stream, hasTools, len(prompt), len(images))
+
 	if stream && !hasTools {
-		if !startSSE(w) {
+		started, fullText, emitErr := a.googleStreamWithFailover(w, prompt, gemOpt, images, resolved.Name)
+		if emitErr != nil {
+			if !started {
+				writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", emitErr)}})
+			} else {
+				a.Logf("Google stream error: %v", emitErr)
+			}
 			return
 		}
-
-		var fullText string
-		emitErr := a.Gem.GenerateStream(prompt, gemOpt, fileRefs, func(delta string) error {
-			if delta == "" {
-				return nil
+		if !started {
+			if !startSSE(w) {
+				return
 			}
-			fullText += delta
-			chunkObj := models.GoogleGenerateResponse{
-				Candidates: []models.GoogleCandidate{
-					{
-						Index: 0,
-						Content: &models.GoogleContent{
-							Role: "model",
-							Parts: []models.GooglePart{
-								{Text: delta},
-							},
-						},
-					},
-				},
-				ModelVersion: resolved.Name,
-			}
-			return writeSSEData(w, chunkObj)
-		})
-
-		if emitErr == nil {
-			promptTokens := len(prompt) / 4
-			candidatesTokens := len(fullText) / 4
-			finalChunk := models.GoogleGenerateResponse{
-				Candidates: []models.GoogleCandidate{
-					{
-						Index:        0,
-						FinishReason: "STOP",
-					},
-				},
-				UsageMetadata: &models.GoogleUsageMetadata{
-					PromptTokenCount:     promptTokens,
-					CandidatesTokenCount: candidatesTokens,
-					TotalTokenCount:      promptTokens + candidatesTokens,
-				},
-				ModelVersion: resolved.Name,
-			}
-			_ = writeSSEData(w, finalChunk)
-		} else {
-			a.Logf("Google stream error: %v", emitErr)
 		}
+		promptTokens := len(prompt) / 4
+		candidatesTokens := len(fullText) / 4
+		finalChunk := models.GoogleGenerateResponse{
+			Candidates: []models.GoogleCandidate{
+				{
+					Index:        0,
+					FinishReason: "STOP",
+				},
+			},
+			UsageMetadata: &models.GoogleUsageMetadata{
+				PromptTokenCount:     promptTokens,
+				CandidatesTokenCount: candidatesTokens,
+				TotalTokenCount:      promptTokens + candidatesTokens,
+			},
+			ModelVersion: resolved.Name,
+		}
+		_ = writeSSEData(w, finalChunk)
 		return
 	}
 
-	text, err := a.Gem.Generate(prompt, gemOpt, fileRefs)
+	text, err := a.googleGenerateWithFailover(prompt, gemOpt, images)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
 		return
@@ -199,4 +177,165 @@ func (a *App) handleGoogleGenerate(w http.ResponseWriter, r *http.Request) {
 	} else {
 		writeJSON(w, http.StatusOK, responseObj)
 	}
+}
+
+func (a *App) googleGenerateWithFailover(prompt string, gemOpt gemini.ModelOptions, images []format.Image) (string, error) {
+	if a.Pool == nil {
+		fileRefs, err := a.uploadImages(images)
+		if err != nil {
+			a.Logf("Google API image upload error: %v", err)
+			return "", err
+		}
+		return a.Gem.Generate(prompt, gemOpt, fileRefs)
+	}
+
+	maxAttempts := a.poolMaxAttempts()
+	tried := make(map[string]bool, maxAttempts)
+	var lastErr error
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		acc, release, err := a.Pool.Select("", tried)
+		if err != nil {
+			if lastErr != nil {
+				return "", lastErr
+			}
+			return "", err
+		}
+		tried[acc.Record.ID] = true
+
+		fileRefs, upErr := a.uploadImagesFor(acc, images)
+		if upErr != nil {
+			a.Logf("Google API image upload error [%s]: %v", acc.Record.Label, upErr)
+			a.Pool.MarkFailure(acc.Record.ID, upErr)
+			release()
+			lastErr = upErr
+			if accounts.ShouldFailover(upErr) && attempt+1 < maxAttempts {
+				continue
+			}
+			return "", upErr
+		}
+
+		text, genErr := acc.Client.Generate(prompt, gemOpt, fileRefs)
+		if genErr == nil {
+			a.Pool.MarkSuccess(acc.Record.ID)
+			release()
+			return text, nil
+		}
+
+		a.Pool.MarkFailure(acc.Record.ID, genErr)
+		release()
+		lastErr = genErr
+		if accounts.ShouldFailover(genErr) && attempt+1 < maxAttempts {
+			continue
+		}
+		return "", genErr
+	}
+	return "", lastErr
+}
+
+func (a *App) googleStreamWithFailover(w http.ResponseWriter, prompt string, gemOpt gemini.ModelOptions, images []format.Image, modelVersion string) (bool, string, error) {
+	if a.Pool == nil {
+		fileRefs, err := a.uploadImages(images)
+		if err != nil {
+			a.Logf("Google API image upload error: %v", err)
+			return false, "", err
+		}
+		var started bool
+		var fullBuf strings.Builder
+		emitErr := a.Gem.GenerateStream(prompt, gemOpt, fileRefs, func(delta string) error {
+			if delta == "" {
+				return nil
+			}
+			if !started {
+				if !startSSE(w) {
+					return fmt.Errorf("streaming unsupported")
+				}
+				started = true
+			}
+			fullBuf.WriteString(delta)
+			chunkObj := models.GoogleGenerateResponse{
+				Candidates: []models.GoogleCandidate{
+					{
+						Index: 0,
+						Content: &models.GoogleContent{
+							Role:  "model",
+							Parts: []models.GooglePart{{Text: delta}},
+						},
+					},
+				},
+				ModelVersion: modelVersion,
+			}
+			return writeSSEData(w, chunkObj)
+		})
+		return started, fullBuf.String(), emitErr
+	}
+
+	maxAttempts := a.poolMaxAttempts()
+	tried := make(map[string]bool, maxAttempts)
+	var lastErr error
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		acc, release, err := a.Pool.Select("", tried)
+		if err != nil {
+			if lastErr != nil {
+				return false, "", lastErr
+			}
+			return false, "", err
+		}
+		tried[acc.Record.ID] = true
+
+		fileRefs, upErr := a.uploadImagesFor(acc, images)
+		if upErr != nil {
+			a.Logf("Google API image upload error [%s]: %v", acc.Record.Label, upErr)
+			a.Pool.MarkFailure(acc.Record.ID, upErr)
+			release()
+			lastErr = upErr
+			if accounts.ShouldFailover(upErr) && attempt+1 < maxAttempts {
+				continue
+			}
+			return false, "", upErr
+		}
+
+		var started bool
+		var fullBuf strings.Builder
+		emitErr := acc.Client.GenerateStream(prompt, gemOpt, fileRefs, func(delta string) error {
+			if delta == "" {
+				return nil
+			}
+			if !started {
+				if !startSSE(w) {
+					return fmt.Errorf("streaming unsupported")
+				}
+				started = true
+			}
+			fullBuf.WriteString(delta)
+			chunkObj := models.GoogleGenerateResponse{
+				Candidates: []models.GoogleCandidate{
+					{
+						Index: 0,
+						Content: &models.GoogleContent{
+							Role:  "model",
+							Parts: []models.GooglePart{{Text: delta}},
+						},
+					},
+				},
+				ModelVersion: modelVersion,
+			}
+			return writeSSEData(w, chunkObj)
+		})
+		if emitErr == nil {
+			a.Pool.MarkSuccess(acc.Record.ID)
+			release()
+			return started, fullBuf.String(), nil
+		}
+
+		a.Pool.MarkFailure(acc.Record.ID, emitErr)
+		release()
+		lastErr = emitErr
+		if !started && accounts.ShouldFailover(emitErr) && attempt+1 < maxAttempts {
+			continue
+		}
+		return started, fullBuf.String(), emitErr
+	}
+	return false, "", lastErr
 }

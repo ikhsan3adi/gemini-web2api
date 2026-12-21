@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,7 @@ const cookieVerifyInterval = time.Second
 type CookieCache struct {
 	mu          sync.Mutex
 	file        string
+	inline      bool
 	mtime       time.Time
 	size        int64
 	hash        [32]byte
@@ -34,17 +36,113 @@ type CookieCache struct {
 	verifyEvery time.Duration
 }
 
+type CookieSummary struct {
+	Configured bool
+	Count      int
+	HasSAPISID bool
+	Has1PSID   bool
+	Preview    string
+}
+
 func NewCookieCache(file string) *CookieCache {
 	return &CookieCache{file: file, verifyEvery: cookieVerifyInterval}
 }
 
+func NewInlineCookieCache(raw string) (*CookieCache, error) {
+	c := &CookieCache{inline: true}
+	if strings.TrimSpace(raw) == "" {
+		return c, nil
+	}
+	info, err := ParseCookieContent(raw)
+	if err != nil {
+		return nil, err
+	}
+	c.info = info
+	return c, nil
+}
+
+func (c *CookieCache) UpdateInline(raw string) error {
+	info, err := ParseCookieContent(raw)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.inline = true
+	c.file = ""
+	c.info = info
+	c.verifiedAt = time.Now()
+	return nil
+}
+
+func (c *CookieCache) File() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.file
+}
+
+func ParseCookieContent(content string) (CookieInfo, error) {
+	return parseCookieContent(strings.TrimSpace(content))
+}
+
+func SummarizeCookieInfo(info CookieInfo) CookieSummary {
+	if strings.TrimSpace(info.Cookie) == "" {
+		return CookieSummary{}
+	}
+	var count int
+	var hasSAPISID, has1PSID bool
+	var names []string
+	for _, pair := range strings.Split(info.Cookie, ";") {
+		pair = strings.TrimSpace(pair)
+		if pair == "" {
+			continue
+		}
+		parts := strings.SplitN(pair, "=", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		name := strings.TrimSpace(parts[0])
+		val := strings.TrimSpace(parts[1])
+		if name == "" || val == "" {
+			continue
+		}
+		count++
+		if name == "SAPISID" {
+			hasSAPISID = true
+		}
+		if name == "__Secure-1PSID" {
+			has1PSID = true
+		}
+		if len(names) < 2 {
+			names = append(names, name)
+		}
+	}
+	if info.SAPISID != "" {
+		hasSAPISID = true
+	}
+	preview := fmt.Sprintf("%d cookies", count)
+	if len(names) > 0 {
+		preview = fmt.Sprintf("%s=... (%d cookies)", names[0], count)
+	}
+	return CookieSummary{
+		Configured: count > 0,
+		Count:      count,
+		HasSAPISID: hasSAPISID,
+		Has1PSID:   has1PSID,
+		Preview:    preview,
+	}
+}
+
 func (c *CookieCache) Load() (CookieInfo, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.inline {
+		return c.info, nil
+	}
 	if c.file == "" {
 		return CookieInfo{}, nil
 	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
 
 	stat, err := os.Stat(c.file)
 	if err != nil {
@@ -134,6 +232,32 @@ func parseCookieContent(content string) (CookieInfo, error) {
 		if data.GeminiBL != nil {
 			info.GeminiBL = *data.GeminiBL
 		}
+		if strings.TrimSpace(info.Cookie) == "" {
+			var kv map[string]any
+			if err := json.Unmarshal([]byte(content), &kv); err == nil && len(kv) > 0 {
+				sanitizer := strings.NewReplacer("\r", "", "\n", "")
+				keys := make([]string, 0, len(kv))
+				for k := range kv {
+					switch strings.ToLower(strings.TrimSpace(k)) {
+					case "cookie", "auth_user", "xsrf_token", "gemini_bl":
+						continue
+					}
+					keys = append(keys, k)
+				}
+				sort.Strings(keys)
+				pairs := make([]string, 0, len(keys))
+				for _, k := range keys {
+					val, ok := kv[k].(string)
+					if !ok || strings.TrimSpace(k) == "" {
+						continue
+					}
+					pairs = append(pairs, strings.TrimSpace(k)+"="+sanitizer.Replace(val))
+				}
+				if len(pairs) > 0 {
+					info.Cookie = strings.Join(pairs, "; ")
+				}
+			}
+		}
 
 	case strings.HasPrefix(content, "["):
 		var cookies []browserCookie
@@ -163,7 +287,11 @@ func parseCookieContent(content string) (CookieInfo, error) {
 		info.Cookie = strings.Join(pairs, "; ")
 
 	default:
-		info.Cookie = content
+		trimmed := strings.TrimSpace(content)
+		if len(trimmed) >= 7 && strings.EqualFold(trimmed[:7], "cookie:") {
+			trimmed = strings.TrimSpace(trimmed[7:])
+		}
+		info.Cookie = trimmed
 	}
 
 	if info.SAPISID == "" && info.Cookie != "" {

@@ -39,6 +39,20 @@ func (c *Client) DiscoveredModels() []DiscoveredModel {
 	return res
 }
 
+// ResetDiscovery clears cached discovered models and cooldown so the next
+// request or probe rediscovers models for updated credentials.
+func (c *Client) ResetDiscovery() {
+	c.discMu.Lock()
+	c.lastDiscFail = time.Time{}
+	c.discMu.Unlock()
+
+	c.modelsMu.Lock()
+	c.discovered = nil
+	c.accountCap = 0
+	c.accountCapFld = 0
+	c.modelsMu.Unlock()
+}
+
 // EnsureModelsDiscovered performs dynamic model discovery if cookies are configured.
 // It is thread-safe and retries on failure after a 60-second cooldown.
 func (c *Client) EnsureModelsDiscovered() {

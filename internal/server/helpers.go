@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/ikhsan3adi/gemini-web2api/internal/accounts"
 	"github.com/ikhsan3adi/gemini-web2api/internal/format"
 	"github.com/ikhsan3adi/gemini-web2api/internal/gemini"
 	"github.com/ikhsan3adi/gemini-web2api/internal/models"
@@ -28,6 +29,9 @@ func (a *App) resolveModel(modelName string) (models.Resolved, error) {
 // dynamicModels returns the models discovered from the account roster that are
 // not already covered by the static registry. Static entries always win.
 func (a *App) dynamicModels() []models.DynamicModel {
+	if a.Pool != nil {
+		return dynamicModelsFrom(a.Pool.DiscoveredModels())
+	}
 	if a.Gem == nil {
 		return nil
 	}
@@ -141,20 +145,46 @@ func writeSSEDone(w http.ResponseWriter) error {
 }
 
 func (a *App) uploadImages(images []format.Image) ([]string, error) {
+	return a.uploadImagesWith(a.Gem, a.Tokens, a.Cfg.AuthUser, images)
+}
+
+func (a *App) uploadImagesFor(acc *accounts.Account, images []format.Image) ([]string, error) {
+	if acc == nil {
+		return a.uploadImages(images)
+	}
+	authUser := acc.Record.AuthUser
+	if authUser == "" && acc.Client != nil {
+		authUser = acc.Client.Cfg.AuthUser
+	}
+	return a.uploadImagesWith(acc.Client, acc.Tokens, authUser, images)
+}
+
+func (a *App) uploadImagesWith(gem *gemini.Client, tokenCache *multimodal.TokenCache, authUser string, images []format.Image) ([]string, error) {
 	if len(images) == 0 {
 		return nil, nil
 	}
 
-	tokens := a.Tokens.Get()
+	var tokens multimodal.PageTokens
+	if tokenCache != nil {
+		tokens = tokenCache.Get()
+	}
 	var fileRefs []string
 
-	requester := a.Gem.HTTP
+	var requester gemini.Requester
+	if gem != nil && gem.HTTP != nil {
+		requester = gem.HTTP
+	}
 	if requester == nil {
 		if a.HTTPClient != nil {
 			requester = a.HTTPClient
 		} else {
 			requester = createHTTPClient(a.Cfg)
 		}
+	}
+
+	var cookies *gemini.CookieCache
+	if gem != nil {
+		cookies = gem.Cookies
 	}
 
 	for i, img := range images {
@@ -182,7 +212,7 @@ func (a *App) uploadImages(images []format.Image) ([]string, error) {
 			mime = multimodal.DetectImageMime(data)
 		}
 
-		ref, err := multimodal.UploadImage(requester, tokens, data, mime, a.Gem.Cookies, a.Cfg.AuthUser)
+		ref, err := multimodal.UploadImage(requester, tokens, data, mime, cookies, authUser)
 		if err != nil {
 			return nil, fmt.Errorf("image %d upload failed: %w", i, err)
 		}

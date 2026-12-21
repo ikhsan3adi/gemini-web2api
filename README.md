@@ -18,6 +18,7 @@ This is a complete Go rewrite of the original [Python gemini-web2api](https://gi
 - **OpenAI Compatible**: Drop-in replacement for `/v1/chat/completions`, `/v1/models`, and `/v1/responses` (Codex CLI).
 - **Anthropic Compatible**: `/v1/messages` and `/v1/messages/count_tokens` with SSE streaming for Claude Code 🔥.
 - **Browser Cookie Import**: Cookie-Editor style `cookie.json` is detected automatically when `cookie_file` is unset.
+- **Multi-Account Pool & Easy Management**: Manage multiple Gemini accounts with per-account proxies, automatic failover/cooldown, a built-in `/admin` Web UI, REST Admin API, and `accounts` CLI subcommands.
 - **Stateful Sessions**: Optional continuation of Gemini Web threads with context compression and rollover for long runs.
 - **Multimodal (Vision)**: Fully supports sending images (`image_url` / base64) to Gemini using Scotty Resumable Upload protocol natively with built-in image compression.
 - **TLS Impersonation**: Built-in support to bypass Cloudflare/WAF by mimicking Chrome/Edge TLS fingerprints using `tls-client`.
@@ -295,6 +296,53 @@ With cookies and `session_enabled: true`, the proxy keeps Gemini Web thread stat
 - Responses expose `X-Gemini-Session-Id`, `X-Gemini-Session-Rollover`, and `X-Gemini-Context-Compressed`.
 - Automatic matching needs a caller credential (`Authorization`, `x-api-key`, `x-goog-api-key`, or `?key=`), and the key is scoped to that credential so separate callers never share a thread. Requests without a credential stay stateless.
 - Tune behavior with `max_context_tokens`, `keep_recent_messages`, `session_rollover_ratio`, `compress_threshold_ratio`, `session_ttl_sec`, and `max_sessions`.
+
+### 5. Multi-Account Pool & Easy Account Management
+
+Run a pool of multiple Gemini accounts with per-account `auth_user` and `proxy` settings, automatic failover with exponential cooldown on upstream errors (`429`, `302`, `401/403`, `5xx`), and session affinity (stateful conversations stay pinned to their account and roll over cleanly if that account is disabled or cooled down).
+
+Existing single-account `cookie.json` and anonymous setups continue to work unchanged.
+
+#### Web Admin UI (`/admin`)
+
+Enable the embedded single-binary Admin UI to add, drag-and-drop import, test, enable/disable, or rotate cookies without restarting the server:
+
+```bash
+# Localhost-only (127.0.0.1 / ::1)
+./gemini-web2api --admin
+
+# Remote access protected by a token (also accepts GEMINI_WEB2API_ADMIN_TOKEN)
+./gemini-web2api --admin-token "your-secret-admin-token"
+```
+
+Open `http://localhost:8081/admin`. Stored accounts are saved atomically to `accounts.json` (`0600` permissions) and raw cookie values are never returned by read endpoints.
+
+#### CLI Subcommands
+
+```bash
+# Add an account from a Cookie-Editor export or raw Cookie header
+./gemini-web2api accounts add --label main-pro --cookie-file ./cookie.json --auth-user 0
+
+# Import a folder of *.json cookie files at once (labels derived from filenames)
+./gemini-web2api accounts import ./cookies/
+
+# List, test, toggle, or remove accounts
+./gemini-web2api accounts list
+./gemini-web2api accounts test
+./gemini-web2api accounts disable main-pro
+./gemini-web2api accounts enable main-pro
+./gemini-web2api accounts remove main-pro
+```
+
+#### Admin REST API
+
+When admin is enabled, these endpoints accept `Authorization: Bearer <admin_token>` or `X-Admin-Token: <admin_token>` (or loopback requests when `admin_token` is empty):
+
+- `GET /admin/api/pool`, `PUT /admin/api/pool` (`strategy`: `round_robin`, `least_used`, `failover`)
+- `GET /admin/api/accounts`, `POST /admin/api/accounts`
+- `PUT|PATCH /admin/api/accounts/{id}`, `DELETE /admin/api/accounts/{id}`
+- `POST /admin/api/accounts/{id}/test`, `POST /admin/api/accounts/{id}/reset`
+- `POST /admin/api/cookies/sync` — upsert an account by `label` (`{"label":"...","cookie":"...","auth_user":"0"}`) for automated browser cookie refresh scripts.
 
 ## Optional: Cookie for Pro / Ultra Models
 

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ikhsan3adi/gemini-web2api/internal/accounts"
 	"github.com/ikhsan3adi/gemini-web2api/internal/config"
 	"github.com/ikhsan3adi/gemini-web2api/internal/format"
 	"github.com/ikhsan3adi/gemini-web2api/internal/gemini"
@@ -42,6 +43,7 @@ type keyLockEntry struct {
 
 type ChatSession struct {
 	Key            string
+	AccountID      string
 	Meta           gemini.SessionMeta
 	SyncedCount    int
 	TotalTokens    int
@@ -69,6 +71,7 @@ func NewSessionManager(cfg config.Config) *SessionManager {
 
 type SessionPlan struct {
 	Key             string
+	AccountID       string
 	Stateful        bool
 	Meta            gemini.SessionMeta
 	Prompt          string
@@ -266,6 +269,7 @@ func (m *SessionManager) Prepare(r *http.Request, modelName string, chatReq mode
 	var existing *ChatSession
 	var delta []models.OpenAIMessage
 	var meta gemini.SessionMeta
+	var accountID string
 	var prevSummary string
 	var rolloverCount int
 	var rolledOver bool
@@ -303,6 +307,7 @@ func (m *SessionManager) Prepare(r *http.Request, modelName string, chatReq mode
 				}
 			}
 			if !meta.IsZero() {
+				accountID = existing.AccountID
 				prevSummary = existing.RollingSummary
 				rolloverCount = existing.RolloverCount
 				toolsSent = existing.ToolsSent
@@ -408,6 +413,7 @@ func (m *SessionManager) Prepare(r *http.Request, modelName string, chatReq mode
 
 	return &SessionPlan{
 		Key:             key,
+		AccountID:       accountID,
 		Stateful:        stateful,
 		Meta:            meta,
 		Prompt:          prompt,
@@ -455,6 +461,9 @@ func (m *SessionManager) Commit(plan *SessionPlan, newMeta gemini.SessionMeta, a
 
 	if !newMeta.IsZero() {
 		sess.Meta = newMeta
+	}
+	if plan.AccountID != "" {
+		sess.AccountID = plan.AccountID
 	}
 	if plan.RolledOver || plan.Meta.IsZero() {
 		sess.TotalTokens = plan.PromptTokens + outTokens
@@ -827,6 +836,9 @@ func setSessionHeaders(w http.ResponseWriter, plan *SessionPlan, newMeta gemini.
 }
 
 func (a *App) hasActiveCookies() bool {
+	if a.Pool != nil {
+		return a.Pool.HasActiveCookies()
+	}
 	if a.Gem == nil || a.Gem.Cookies == nil {
 		return false
 	}
@@ -834,19 +846,28 @@ func (a *App) hasActiveCookies() bool {
 	return err == nil && info.Cookie != ""
 }
 
+func (a *App) poolMaxAttempts() int {
+	if a.Pool == nil {
+		return 1
+	}
+	n := a.Pool.EnabledCount()
+	if n < 1 {
+		return 1
+	}
+	if n > 4 {
+		return 4
+	}
+	return n
+}
+
 func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolved models.Resolved, chatReq models.OpenAIChatRequest) (string, *SessionPlan, error) {
-	release, err := a.Sessions.AcquireLock(r, resolved.Name, chatReq, a.hasActiveCookies())
+	releaseLock, err := a.Sessions.AcquireLock(r, resolved.Name, chatReq, a.hasActiveCookies())
 	if err != nil {
 		return "", nil, err
 	}
-	defer release()
+	defer releaseLock()
 
 	plan, err := a.Sessions.Prepare(r, resolved.Name, chatReq, a.hasActiveCookies())
-	if err != nil {
-		return "", nil, err
-	}
-
-	fileRefs, err := a.uploadImages(plan.Images)
 	if err != nil {
 		return "", nil, err
 	}
@@ -859,27 +880,111 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		Extra:       resolved.Extra,
 	}
 
+	if a.Pool == nil {
+		return a.generateSingleClient(w, plan, gemOpt, a.Gem, nil)
+	}
+
+	maxAttempts := a.poolMaxAttempts()
+	tried := make(map[string]bool, maxAttempts)
+	preferredID := plan.AccountID
+	var lastErr error
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		acc, releaseAcc, selErr := a.Pool.Select(preferredID, tried)
+		if selErr != nil {
+			if lastErr != nil {
+				return "", nil, lastErr
+			}
+			return "", nil, selErr
+		}
+		tried[acc.Record.ID] = true
+
+		if !plan.Meta.IsZero() && plan.AccountID != "" && acc.Record.ID != plan.AccountID {
+			a.Logf("Session %s switched account (%s -> %s); rolling over with compressed context", plan.Meta.CID, plan.AccountID, acc.Record.Label)
+			if _, _, _, rollErr := plan.BuildRolloverPrompt(); rollErr != nil {
+				releaseAcc()
+				return "", nil, rollErr
+			}
+		}
+
+		allowReactiveRollover := attempt+1 >= maxAttempts
+		text, newMeta, commit, runErr := a.runGenerateAttempt(plan, gemOpt, acc, allowReactiveRollover)
+		if runErr == nil {
+			a.Pool.MarkSuccess(acc.Record.ID)
+			plan.AccountID = acc.Record.ID
+			releaseAcc()
+			if commit {
+				a.Sessions.Commit(plan, newMeta, text)
+			}
+			setSessionHeaders(w, plan, newMeta)
+			return text, plan, nil
+		}
+
+		a.Pool.MarkFailure(acc.Record.ID, runErr)
+		releaseAcc()
+		lastErr = runErr
+		preferredID = ""
+
+		if accounts.ShouldFailover(runErr) && attempt+1 < maxAttempts {
+			a.Logf("Account %s failed (%v); failing over to next healthy account", acc.Record.Label, runErr)
+			if !plan.Meta.IsZero() {
+				if _, _, _, rollErr := plan.BuildRolloverPrompt(); rollErr != nil {
+					return "", nil, runErr
+				}
+			}
+			continue
+		}
+		return "", nil, runErr
+	}
+
+	return "", nil, lastErr
+}
+
+func (a *App) generateSingleClient(w http.ResponseWriter, plan *SessionPlan, gemOpt gemini.ModelOptions, client *gemini.Client, acc *accounts.Account) (string, *SessionPlan, error) {
+	text, newMeta, commit, err := a.runGenerateAttemptWithClient(plan, gemOpt, client, acc, true)
+	if err != nil {
+		return "", nil, err
+	}
+	if commit {
+		a.Sessions.Commit(plan, newMeta, text)
+	}
+	setSessionHeaders(w, plan, newMeta)
+	return text, plan, nil
+}
+
+func (a *App) runGenerateAttempt(plan *SessionPlan, gemOpt gemini.ModelOptions, acc *accounts.Account, allowReactiveRollover bool) (string, gemini.SessionMeta, bool, error) {
+	return a.runGenerateAttemptWithClient(plan, gemOpt, acc.Client, acc, allowReactiveRollover)
+}
+
+func (a *App) runGenerateAttemptWithClient(plan *SessionPlan, gemOpt gemini.ModelOptions, client *gemini.Client, acc *accounts.Account, allowReactiveRollover bool) (string, gemini.SessionMeta, bool, error) {
+	fileRefs, err := a.uploadImagesFor(acc, plan.Images)
+	if err != nil {
+		return "", gemini.SessionMeta{}, false, err
+	}
+
 	effectivePrompt := plan.Prompt
 	effectiveRefs := fileRefs
 
-	text, newMeta, err := a.Gem.GenerateWithMeta(effectivePrompt, gemOpt, effectiveRefs, plan.Meta)
+	text, newMeta, err := client.GenerateWithMeta(effectivePrompt, gemOpt, effectiveRefs, plan.Meta)
 	if !plan.Meta.IsZero() && (isSessionContextError(err) || (err == nil && strings.TrimSpace(text) == "")) {
-		a.Logf("Gemini session %s triggered reactive rollover (err=%v); starting fresh session with compressed context", plan.Meta.CID, err)
-		rollPrompt, rollImgs, _, rollErr := plan.BuildRolloverPrompt()
-		if rollErr == nil {
-			rollRefs := fileRefs
-			if len(rollImgs) > 0 {
-				if uploaded, upErr := a.uploadImages(rollImgs); upErr == nil {
-					rollRefs = uploaded
+		if allowReactiveRollover || !accounts.ShouldFailover(err) {
+			a.Logf("Gemini session %s triggered reactive rollover (err=%v); starting fresh session with compressed context", plan.Meta.CID, err)
+			rollPrompt, rollImgs, _, rollErr := plan.BuildRolloverPrompt()
+			if rollErr == nil {
+				rollRefs := fileRefs
+				if len(rollImgs) > 0 {
+					if uploaded, upErr := a.uploadImagesFor(acc, rollImgs); upErr == nil {
+						rollRefs = uploaded
+					}
 				}
+				effectivePrompt = rollPrompt
+				effectiveRefs = rollRefs
+				text, newMeta, err = client.GenerateWithMeta(rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{})
 			}
-			effectivePrompt = rollPrompt
-			effectiveRefs = rollRefs
-			text, newMeta, err = a.Gem.GenerateWithMeta(rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{})
 		}
 	}
 	if err != nil {
-		return "", nil, err
+		return "", gemini.SessionMeta{}, false, err
 	}
 
 	commit := true
@@ -890,10 +995,10 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		if note := format.ToolCorrectiveNote(kind, tutorial, plan.chatReq.ToolChoice, parsedCalls); note != "" {
 			retryPrompt, retryRefs, retryMeta := correctiveRetryInputs(effectivePrompt, effectiveRefs, note, newMeta)
 			a.Logf("Retrying tool turn with corrective prompt (kind=%q tutorial=%t continuation=%t)", kind, tutorial, !newMeta.IsZero())
-			retryText, retryNewMeta, retryErr := a.Gem.GenerateWithMeta(retryPrompt, gemOpt, retryRefs, retryMeta)
+			retryText, retryNewMeta, retryErr := client.GenerateWithMeta(retryPrompt, gemOpt, retryRefs, retryMeta)
 			if retryErr != nil && !retryMeta.IsZero() {
 				a.Logf("Corrective tool continuation failed (%v); retrying stateless with the full prompt", retryErr)
-				retryText, retryNewMeta, retryErr = a.Gem.GenerateWithMeta(effectivePrompt+note, gemOpt, effectiveRefs, gemini.SessionMeta{})
+				retryText, retryNewMeta, retryErr = client.GenerateWithMeta(effectivePrompt+note, gemOpt, effectiveRefs, gemini.SessionMeta{})
 			}
 			if retryErr != nil {
 				a.Logf("Corrective tool retry failed: %v", retryErr)
@@ -908,11 +1013,7 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		}
 	}
 
-	if commit {
-		a.Sessions.Commit(plan, newMeta, text)
-	}
-	setSessionHeaders(w, plan, newMeta)
-	return text, plan, nil
+	return text, newMeta, commit, nil
 }
 
 func toolChoiceDisabled(toolChoice any) bool {
@@ -935,18 +1036,13 @@ func (a *App) streamWithSession(
 	onStart func(plan *SessionPlan) bool,
 	onDelta func(delta string) error,
 ) (*SessionPlan, bool, error) {
-	release, err := a.Sessions.AcquireLock(r, resolved.Name, chatReq, a.hasActiveCookies())
+	releaseLock, err := a.Sessions.AcquireLock(r, resolved.Name, chatReq, a.hasActiveCookies())
 	if err != nil {
 		return nil, false, err
 	}
-	defer release()
+	defer releaseLock()
 
 	plan, err := a.Sessions.Prepare(r, resolved.Name, chatReq, a.hasActiveCookies())
-	if err != nil {
-		return nil, false, err
-	}
-
-	fileRefs, err := a.uploadImages(plan.Images)
 	if err != nil {
 		return nil, false, err
 	}
@@ -957,6 +1053,95 @@ func (a *App) streamWithSession(
 		ThinkMode:   resolved.Think,
 		ModelHeader: resolved.Header,
 		Extra:       resolved.Extra,
+	}
+
+	if a.Pool == nil {
+		return a.streamSingleClient(w, plan, gemOpt, a.Gem, nil, onStart, onDelta)
+	}
+
+	maxAttempts := a.poolMaxAttempts()
+	tried := make(map[string]bool, maxAttempts)
+	preferredID := plan.AccountID
+	var lastErr error
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		acc, releaseAcc, selErr := a.Pool.Select(preferredID, tried)
+		if selErr != nil {
+			if lastErr != nil {
+				return plan, false, lastErr
+			}
+			return plan, false, selErr
+		}
+		tried[acc.Record.ID] = true
+
+		if !plan.Meta.IsZero() && plan.AccountID != "" && acc.Record.ID != plan.AccountID {
+			a.Logf("Stream session %s switched account (%s -> %s); rolling over with compressed context", plan.Meta.CID, plan.AccountID, acc.Record.Label)
+			if _, _, _, rollErr := plan.BuildRolloverPrompt(); rollErr != nil {
+				releaseAcc()
+				return plan, false, rollErr
+			}
+		}
+
+		allowReactiveRollover := attempt+1 >= maxAttempts
+		newMeta, fullText, started, runErr := a.runStreamAttempt(w, plan, gemOpt, acc.Client, acc, allowReactiveRollover, onStart, onDelta)
+		if runErr == nil {
+			a.Pool.MarkSuccess(acc.Record.ID)
+			plan.AccountID = acc.Record.ID
+			releaseAcc()
+			a.Sessions.Commit(plan, newMeta, fullText)
+			return plan, started, nil
+		}
+
+		a.Pool.MarkFailure(acc.Record.ID, runErr)
+		releaseAcc()
+		lastErr = runErr
+		preferredID = ""
+
+		if !started && accounts.ShouldFailover(runErr) && attempt+1 < maxAttempts {
+			a.Logf("Account %s stream failed before first byte (%v); failing over", acc.Record.Label, runErr)
+			if !plan.Meta.IsZero() {
+				if _, _, _, rollErr := plan.BuildRolloverPrompt(); rollErr != nil {
+					return plan, false, runErr
+				}
+			}
+			continue
+		}
+		return plan, started, runErr
+	}
+
+	return plan, false, lastErr
+}
+
+func (a *App) streamSingleClient(
+	w http.ResponseWriter,
+	plan *SessionPlan,
+	gemOpt gemini.ModelOptions,
+	client *gemini.Client,
+	acc *accounts.Account,
+	onStart func(plan *SessionPlan) bool,
+	onDelta func(delta string) error,
+) (*SessionPlan, bool, error) {
+	newMeta, fullText, started, err := a.runStreamAttempt(w, plan, gemOpt, client, acc, true, onStart, onDelta)
+	if err != nil {
+		return plan, started, err
+	}
+	a.Sessions.Commit(plan, newMeta, fullText)
+	return plan, started, nil
+}
+
+func (a *App) runStreamAttempt(
+	w http.ResponseWriter,
+	plan *SessionPlan,
+	gemOpt gemini.ModelOptions,
+	client *gemini.Client,
+	acc *accounts.Account,
+	allowReactiveRollover bool,
+	onStart func(plan *SessionPlan) bool,
+	onDelta func(delta string) error,
+) (gemini.SessionMeta, string, bool, error) {
+	fileRefs, err := a.uploadImagesFor(acc, plan.Images)
+	if err != nil {
+		return gemini.SessionMeta{}, "", false, err
 	}
 
 	var started bool
@@ -974,33 +1159,34 @@ func (a *App) streamWithSession(
 		return onDelta(delta)
 	}
 
-	newMeta, err := a.Gem.GenerateStreamWithMeta(plan.Prompt, gemOpt, fileRefs, plan.Meta, emit)
+	newMeta, err := client.GenerateStreamWithMeta(plan.Prompt, gemOpt, fileRefs, plan.Meta, emit)
 	if !started && !plan.Meta.IsZero() && (isSessionContextError(err) || (err == nil && fullBuf.Len() == 0)) {
-		a.Logf("Gemini stream session %s triggered reactive rollover (err=%v); starting fresh session with compressed context", plan.Meta.CID, err)
-		rollPrompt, rollImgs, _, rollErr := plan.BuildRolloverPrompt()
-		if rollErr == nil {
-			rollRefs := fileRefs
-			if len(rollImgs) > 0 {
-				if uploaded, upErr := a.uploadImages(rollImgs); upErr == nil {
-					rollRefs = uploaded
+		if allowReactiveRollover || !accounts.ShouldFailover(err) {
+			a.Logf("Gemini stream session %s triggered reactive rollover (err=%v); starting fresh session with compressed context", plan.Meta.CID, err)
+			rollPrompt, rollImgs, _, rollErr := plan.BuildRolloverPrompt()
+			if rollErr == nil {
+				rollRefs := fileRefs
+				if len(rollImgs) > 0 {
+					if uploaded, upErr := a.uploadImagesFor(acc, rollImgs); upErr == nil {
+						rollRefs = uploaded
+					}
 				}
+				fullBuf.Reset()
+				newMeta, err = client.GenerateStreamWithMeta(rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{}, emit)
 			}
-			fullBuf.Reset()
-			newMeta, err = a.Gem.GenerateStreamWithMeta(rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{}, emit)
 		}
 	}
 	if err != nil {
-		return plan, started, err
+		return gemini.SessionMeta{}, fullBuf.String(), started, err
 	}
 
 	if !started {
 		setSessionHeaders(w, plan, newMeta)
 		if !onStart(plan) {
-			return plan, false, fmt.Errorf("streaming unsupported")
+			return gemini.SessionMeta{}, "", false, fmt.Errorf("streaming unsupported")
 		}
 		started = true
 	}
 
-	a.Sessions.Commit(plan, newMeta, fullBuf.String())
-	return plan, started, nil
+	return newMeta, fullBuf.String(), started, nil
 }

@@ -12,6 +12,11 @@
     "sk-gemini"
   ],
   "cookie_file": null,
+  "accounts_file": null,
+  "account_strategy": "round_robin",
+  "account_cooldown_sec": 60,
+  "admin_enabled": false,
+  "admin_token": "",
   "proxy": null,
   "log_requests": true,
   "impersonate": "",

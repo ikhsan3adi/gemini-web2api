@@ -6,31 +6,48 @@ import (
 	"path/filepath"
 )
 
+type AccountConfig struct {
+	ID         string `json:"id,omitempty"`
+	Label      string `json:"label,omitempty"`
+	CookieFile string `json:"cookie_file,omitempty"`
+	Cookie     string `json:"cookie,omitempty"`
+	AuthUser   string `json:"auth_user,omitempty"`
+	Proxy      string `json:"proxy,omitempty"`
+	Enabled    *bool  `json:"enabled,omitempty"`
+	Note       string `json:"note,omitempty"`
+}
+
 type Config struct {
-	Port                   int      `json:"port"`
-	Host                   string   `json:"host"`
-	RetryAttempts          int      `json:"retry_attempts"`
-	RetryDelaySec          int      `json:"retry_delay_sec"`
-	RequestTimeoutSec      int      `json:"request_timeout_sec"`
-	GeminiBL               string   `json:"gemini_bl"`
-	AuthUser               string   `json:"auth_user"`
-	XSRFToken              string   `json:"xsrf_token"`
-	DefaultModel           string   `json:"default_model"`
-	LogRequests            bool     `json:"log_requests"`
-	CookieFile             string   `json:"cookie_file"`
-	Proxy                  string   `json:"proxy"`
-	APIKeys                []string `json:"api_keys"`
-	Impersonate            string   `json:"impersonate"`
-	TemporaryChats         bool     `json:"temporary_chats"`
-	NoHangSlot             int      `json:"no_hang_slot"`
-	NoHangSlotFallback     int      `json:"no_hang_slot_fallback"`
-	SessionEnabled         bool     `json:"session_enabled"`
-	MaxContextTokens       int      `json:"max_context_tokens"`
-	SessionRolloverRatio   float64  `json:"session_rollover_ratio"`
-	CompressThresholdRatio float64  `json:"compress_threshold_ratio"`
-	KeepRecentMessages     int      `json:"keep_recent_messages"`
-	SessionTTLSec          int      `json:"session_ttl_sec"`
-	MaxSessions            int      `json:"max_sessions"`
+	Port                   int             `json:"port"`
+	Host                   string          `json:"host"`
+	RetryAttempts          int             `json:"retry_attempts"`
+	RetryDelaySec          int             `json:"retry_delay_sec"`
+	RequestTimeoutSec      int             `json:"request_timeout_sec"`
+	GeminiBL               string          `json:"gemini_bl"`
+	AuthUser               string          `json:"auth_user"`
+	XSRFToken              string          `json:"xsrf_token"`
+	DefaultModel           string          `json:"default_model"`
+	LogRequests            bool            `json:"log_requests"`
+	CookieFile             string          `json:"cookie_file"`
+	AccountsFile           string          `json:"accounts_file"`
+	Accounts               []AccountConfig `json:"accounts"`
+	AccountStrategy        string          `json:"account_strategy"`
+	AccountCooldownSec     int             `json:"account_cooldown_sec"`
+	AdminEnabled           bool            `json:"admin_enabled"`
+	AdminToken             string          `json:"admin_token"`
+	Proxy                  string          `json:"proxy"`
+	APIKeys                []string        `json:"api_keys"`
+	Impersonate            string          `json:"impersonate"`
+	TemporaryChats         bool            `json:"temporary_chats"`
+	NoHangSlot             int             `json:"no_hang_slot"`
+	NoHangSlotFallback     int             `json:"no_hang_slot_fallback"`
+	SessionEnabled         bool            `json:"session_enabled"`
+	MaxContextTokens       int             `json:"max_context_tokens"`
+	SessionRolloverRatio   float64         `json:"session_rollover_ratio"`
+	CompressThresholdRatio float64         `json:"compress_threshold_ratio"`
+	KeepRecentMessages     int             `json:"keep_recent_messages"`
+	SessionTTLSec          int             `json:"session_ttl_sec"`
+	MaxSessions            int             `json:"max_sessions"`
 }
 
 func Default() Config {
@@ -46,6 +63,12 @@ func Default() Config {
 		DefaultModel:           "gemini-3.6-flash",
 		LogRequests:            true,
 		CookieFile:             "",
+		AccountsFile:           "",
+		Accounts:               nil,
+		AccountStrategy:        "round_robin",
+		AccountCooldownSec:     60,
+		AdminEnabled:           false,
+		AdminToken:             "",
 		Proxy:                  "",
 		APIKeys:                []string{},
 		Impersonate:            "",
@@ -65,6 +88,9 @@ func Default() Config {
 func Load(path string) (Config, error) {
 	cfg := Default()
 	if path == "" {
+		if envTok := os.Getenv("GEMINI_WEB2API_ADMIN_TOKEN"); envTok != "" {
+			cfg.AdminToken = envTok
+		}
 		return cfg, nil
 	}
 
@@ -73,34 +99,37 @@ func Load(path string) (Config, error) {
 		return cfg, err
 	}
 
-	// Use temporary struct with pointer fields or interface to handle null values from JSON if needed,
-	// but standard unmarshal over struct fields handles JSON null for strings by leaving existing or setting zero-value if unmarshaling map/struct.
-	// Let's ensure string fields default properly if JSON has explicitly `null`.
 	var aux struct {
-		Port                   *int      `json:"port"`
-		Host                   *string   `json:"host"`
-		RetryAttempts          *int      `json:"retry_attempts"`
-		RetryDelaySec          *int      `json:"retry_delay_sec"`
-		RequestTimeoutSec      *int      `json:"request_timeout_sec"`
-		GeminiBL               *string   `json:"gemini_bl"`
-		AuthUser               *string   `json:"auth_user"`
-		XSRFToken              *string   `json:"xsrf_token"`
-		DefaultModel           *string   `json:"default_model"`
-		LogRequests            *bool     `json:"log_requests"`
-		CookieFile             *string   `json:"cookie_file"`
-		Proxy                  *string   `json:"proxy"`
-		APIKeys                *[]string `json:"api_keys"`
-		Impersonate            *string   `json:"impersonate"`
-		TemporaryChats         *bool     `json:"temporary_chats"`
-		NoHangSlot             *int      `json:"no_hang_slot"`
-		NoHangSlotFallback     *int      `json:"no_hang_slot_fallback"`
-		SessionEnabled         *bool     `json:"session_enabled"`
-		MaxContextTokens       *int      `json:"max_context_tokens"`
-		SessionRolloverRatio   *float64  `json:"session_rollover_ratio"`
-		CompressThresholdRatio *float64  `json:"compress_threshold_ratio"`
-		KeepRecentMessages     *int      `json:"keep_recent_messages"`
-		SessionTTLSec          *int      `json:"session_ttl_sec"`
-		MaxSessions            *int      `json:"max_sessions"`
+		Port                   *int             `json:"port"`
+		Host                   *string          `json:"host"`
+		RetryAttempts          *int             `json:"retry_attempts"`
+		RetryDelaySec          *int             `json:"retry_delay_sec"`
+		RequestTimeoutSec      *int             `json:"request_timeout_sec"`
+		GeminiBL               *string          `json:"gemini_bl"`
+		AuthUser               *string          `json:"auth_user"`
+		XSRFToken              *string          `json:"xsrf_token"`
+		DefaultModel           *string          `json:"default_model"`
+		LogRequests            *bool            `json:"log_requests"`
+		CookieFile             *string          `json:"cookie_file"`
+		AccountsFile           *string          `json:"accounts_file"`
+		Accounts               *[]AccountConfig `json:"accounts"`
+		AccountStrategy        *string          `json:"account_strategy"`
+		AccountCooldownSec     *int             `json:"account_cooldown_sec"`
+		AdminEnabled           *bool            `json:"admin_enabled"`
+		AdminToken             *string          `json:"admin_token"`
+		Proxy                  *string          `json:"proxy"`
+		APIKeys                *[]string        `json:"api_keys"`
+		Impersonate            *string          `json:"impersonate"`
+		TemporaryChats         *bool            `json:"temporary_chats"`
+		NoHangSlot             *int             `json:"no_hang_slot"`
+		NoHangSlotFallback     *int             `json:"no_hang_slot_fallback"`
+		SessionEnabled         *bool            `json:"session_enabled"`
+		MaxContextTokens       *int             `json:"max_context_tokens"`
+		SessionRolloverRatio   *float64         `json:"session_rollover_ratio"`
+		CompressThresholdRatio *float64         `json:"compress_threshold_ratio"`
+		KeepRecentMessages     *int             `json:"keep_recent_messages"`
+		SessionTTLSec          *int             `json:"session_ttl_sec"`
+		MaxSessions            *int             `json:"max_sessions"`
 	}
 
 	if err := json.Unmarshal(data, &aux); err != nil {
@@ -139,6 +168,29 @@ func Load(path string) (Config, error) {
 	}
 	if aux.CookieFile != nil {
 		cfg.CookieFile = *aux.CookieFile
+	}
+	if aux.AccountsFile != nil {
+		cfg.AccountsFile = *aux.AccountsFile
+	}
+	if aux.Accounts != nil {
+		cfg.Accounts = *aux.Accounts
+	}
+	if aux.AccountStrategy != nil && *aux.AccountStrategy != "" {
+		cfg.AccountStrategy = *aux.AccountStrategy
+	}
+	if aux.AccountCooldownSec != nil && *aux.AccountCooldownSec >= 0 {
+		cfg.AccountCooldownSec = *aux.AccountCooldownSec
+	}
+	if aux.AdminEnabled != nil {
+		cfg.AdminEnabled = *aux.AdminEnabled
+	}
+	if aux.AdminToken != nil {
+		cfg.AdminToken = *aux.AdminToken
+	}
+	if cfg.AdminToken == "" {
+		if envTok := os.Getenv("GEMINI_WEB2API_ADMIN_TOKEN"); envTok != "" {
+			cfg.AdminToken = envTok
+		}
 	}
 	if aux.Proxy != nil {
 		cfg.Proxy = *aux.Proxy
@@ -207,4 +259,9 @@ func Find() string {
 // FindCookie returns the default cookie.json path if present in standard locations.
 func FindCookie() string {
 	return findFirstExisting("cookie.json")
+}
+
+// FindAccounts returns the default accounts.json path if present in standard locations.
+func FindAccounts() string {
+	return findFirstExisting("accounts.json")
 }
