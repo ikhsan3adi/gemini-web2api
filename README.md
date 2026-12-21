@@ -121,6 +121,23 @@ docker compose up -d
 
 > **Note**: If you get empty responses (`content: null`) with Docker's default bridge network, switch to host networking: `docker run --network host ...` or add `network_mode: host` in your compose file. This is caused by Gemini's upstream rejecting requests from certain Docker NAT IP ranges.
 
+### 5. Run in the Background (Binary)
+
+The binary can detach itself, so no terminal, systemd unit, or `nohup` is required:
+
+```bash
+./gemini-web2api --port 8081 --background   # or -d
+```
+
+It waits until the child has bound its port before reporting success, so a bad config or an occupied port fails with a non-zero exit instead of leaving a dead daemon behind. Logs go to `~/.config/gemini-web2api/gemini-web2api.log` by default.
+
+```bash
+./gemini-web2api --status    # Running (pid ...) / Not running
+./gemini-web2api --stop      # SIGTERM, graceful shutdown
+```
+
+Override the paths with `--pid-file` and `--log-file`, or move both defaults elsewhere with `GEMINI_WEB2API_STATE_DIR`. The pid file is locked while the server runs, so a stale file left by a crash is reported as `Not running` and cleaned up rather than trusted. Starting twice is refused while the lock is held. Background mode is not available on Windows; use a service manager or scheduled task there.
+
 ## Client Configuration
 
 ### Cherry Studio / ChatBox / any OpenAI client
@@ -198,25 +215,25 @@ Supports Google native API endpoints:
 
 Ordered from the strongest/newest frontier models down to lightweight and legacy aliases.
 
-| Model                            | Tier        | Description                                    | Output          |
-| -------------------------------- | ----------- | ---------------------------------------------- | --------------- |
-| `gemini-4-carbon`                | Ultra       | Long-horizon agentic reasoning (frontier)      | **~20k+ chars** |
-| `carbon`, `gemini-carbon`        | Ultra       | Aliases for gemini-4-carbon                    | **~20k+ chars** |
-| `gemini-4-neon`                  | Pro / Ultra | Frontier reasoning and complex coding          | **~20k+ chars** |
-| `neon`, `gemini-neon`            | Pro / Ultra | Aliases for gemini-4-neon                      | **~20k+ chars** |
-| `gemini-4-argon`                 | Pro         | Efficient frontier reasoning for complex tasks | **~20k+ chars** |
-| `argon`, `gemini-4`              | Pro         | Aliases for gemini-4-argon                     | **~20k+ chars** |
-| `gemini-helium`                  | Free        | Everyday help and agentic workflows            | ~12k chars      |
-| `helium`                         | Free        | Alias for gemini-helium                        | ~12k chars      |
-| `gemini-4-hydrogen`, `hydrogen`  | Free        | Legacy names for gemini-helium                 | ~12k chars      |
-| `gemini-3.8-flash`, `gemini-3.7-flash` | Free  | Legacy everyday slots (now serve Helium)       | ~12k chars      |
-| `gemini-3.6-flash`               | Free        | Default fallback model (served by Helium)      | ~12k chars      |
-| `gemini-3.5-flash`               | Free        | Alias for gemini-3.6-flash                     | ~12k chars      |
-| `gemini-3.1-pro`                 | Pro         | Legacy Pro slot (now serves Neon on Pro)       | ~12k chars      |
-| `gemini-3.5-flash-thinking`      | Free        | Extended thinking, longest output              | **~20k chars**  |
-| `gemini-3.5-flash-thinking-lite` | Free        | Adaptive thinking depth                        | ~15k chars      |
-| `gemini-auto`                    | Free        | Auto model selection                           | varies          |
-| `gemini-flash-lite`              | Free        | Fastest answers, lightweight                   | ~10k chars      |
+| Model                                  | Tier        | Description                                    | Output          |
+| -------------------------------------- | ----------- | ---------------------------------------------- | --------------- |
+| `gemini-4-carbon`                      | Ultra       | Long-horizon agentic reasoning (frontier)      | **~20k+ chars** |
+| `carbon`, `gemini-carbon`              | Ultra       | Aliases for gemini-4-carbon                    | **~20k+ chars** |
+| `gemini-4-neon`                        | Pro / Ultra | Frontier reasoning and complex coding          | **~20k+ chars** |
+| `neon`, `gemini-neon`                  | Pro / Ultra | Aliases for gemini-4-neon                      | **~20k+ chars** |
+| `gemini-4-argon`                       | Pro         | Efficient frontier reasoning for complex tasks | **~20k+ chars** |
+| `argon`, `gemini-4`                    | Pro         | Aliases for gemini-4-argon                     | **~20k+ chars** |
+| `gemini-helium`                        | Free        | Everyday help and agentic workflows            | ~12k chars      |
+| `helium`                               | Free        | Alias for gemini-helium                        | ~12k chars      |
+| `gemini-4-hydrogen`, `hydrogen`        | Free        | Legacy names for gemini-helium                 | ~12k chars      |
+| `gemini-3.8-flash`, `gemini-3.7-flash` | Free        | Legacy everyday slots (now serve Helium)       | ~12k chars      |
+| `gemini-3.6-flash`                     | Free        | Default fallback model (served by Helium)      | ~12k chars      |
+| `gemini-3.5-flash`                     | Free        | Alias for gemini-3.6-flash                     | ~12k chars      |
+| `gemini-3.1-pro`                       | Pro         | Legacy Pro slot (now serves Neon on Pro)       | ~12k chars      |
+| `gemini-3.5-flash-thinking`            | Free        | Extended thinking, longest output              | **~20k chars**  |
+| `gemini-3.5-flash-thinking-lite`       | Free        | Adaptive thinking depth                        | ~15k chars      |
+| `gemini-auto`                          | Free        | Auto model selection                           | varies          |
+| `gemini-flash-lite`                    | Free        | Fastest answers, lightweight                   | ~10k chars      |
 
 Models discovered from your account roster at startup (for example new Gemini variants not listed above) are registered automatically and appear in `/v1/models`; see [Dynamic Model Registration](#dynamic-model-registration).
 
