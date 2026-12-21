@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -880,8 +881,13 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		Extra:       resolved.Extra,
 	}
 
+	reqCtx := context.Background()
+	if r != nil {
+		reqCtx = r.Context()
+	}
+
 	if a.Pool == nil {
-		return a.generateSingleClient(w, plan, gemOpt, a.Gem, nil)
+		return a.generateSingleClient(reqCtx, w, plan, gemOpt, a.Gem, nil)
 	}
 
 	maxAttempts := a.poolMaxAttempts()
@@ -890,6 +896,9 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 	var lastErr error
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if err := reqCtx.Err(); err != nil {
+			return "", nil, err
+		}
 		acc, releaseAcc, selErr := a.Pool.Select(preferredID, tried)
 		if selErr != nil {
 			if lastErr != nil {
@@ -908,7 +917,7 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		}
 
 		allowReactiveRollover := attempt+1 >= maxAttempts
-		text, newMeta, commit, runErr := a.runGenerateAttempt(plan, gemOpt, acc, allowReactiveRollover)
+		text, newMeta, commit, runErr := a.runGenerateAttempt(reqCtx, plan, gemOpt, acc, allowReactiveRollover)
 		if runErr == nil {
 			a.Pool.MarkSuccess(acc.Record.ID)
 			plan.AccountID = acc.Record.ID
@@ -925,6 +934,9 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		lastErr = runErr
 		preferredID = ""
 
+		if reqCtx.Err() != nil {
+			return "", nil, reqCtx.Err()
+		}
 		if accounts.ShouldFailover(runErr) && attempt+1 < maxAttempts {
 			a.Logf("Account %s failed (%v); failing over to next healthy account", acc.Record.Label, runErr)
 			if !plan.Meta.IsZero() {
@@ -940,8 +952,8 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 	return "", nil, lastErr
 }
 
-func (a *App) generateSingleClient(w http.ResponseWriter, plan *SessionPlan, gemOpt gemini.ModelOptions, client *gemini.Client, acc *accounts.Account) (string, *SessionPlan, error) {
-	text, newMeta, commit, err := a.runGenerateAttemptWithClient(plan, gemOpt, client, acc, true)
+func (a *App) generateSingleClient(ctx context.Context, w http.ResponseWriter, plan *SessionPlan, gemOpt gemini.ModelOptions, client *gemini.Client, acc *accounts.Account) (string, *SessionPlan, error) {
+	text, newMeta, commit, err := a.runGenerateAttemptWithClient(ctx, plan, gemOpt, client, acc, true)
 	if err != nil {
 		return "", nil, err
 	}
@@ -952,11 +964,11 @@ func (a *App) generateSingleClient(w http.ResponseWriter, plan *SessionPlan, gem
 	return text, plan, nil
 }
 
-func (a *App) runGenerateAttempt(plan *SessionPlan, gemOpt gemini.ModelOptions, acc *accounts.Account, allowReactiveRollover bool) (string, gemini.SessionMeta, bool, error) {
-	return a.runGenerateAttemptWithClient(plan, gemOpt, acc.Client, acc, allowReactiveRollover)
+func (a *App) runGenerateAttempt(ctx context.Context, plan *SessionPlan, gemOpt gemini.ModelOptions, acc *accounts.Account, allowReactiveRollover bool) (string, gemini.SessionMeta, bool, error) {
+	return a.runGenerateAttemptWithClient(ctx, plan, gemOpt, acc.Client, acc, allowReactiveRollover)
 }
 
-func (a *App) runGenerateAttemptWithClient(plan *SessionPlan, gemOpt gemini.ModelOptions, client *gemini.Client, acc *accounts.Account, allowReactiveRollover bool) (string, gemini.SessionMeta, bool, error) {
+func (a *App) runGenerateAttemptWithClient(ctx context.Context, plan *SessionPlan, gemOpt gemini.ModelOptions, client *gemini.Client, acc *accounts.Account, allowReactiveRollover bool) (string, gemini.SessionMeta, bool, error) {
 	fileRefs, err := a.uploadImagesFor(acc, plan.Images)
 	if err != nil {
 		return "", gemini.SessionMeta{}, false, err
@@ -965,7 +977,7 @@ func (a *App) runGenerateAttemptWithClient(plan *SessionPlan, gemOpt gemini.Mode
 	effectivePrompt := plan.Prompt
 	effectiveRefs := fileRefs
 
-	text, newMeta, err := client.GenerateWithMeta(effectivePrompt, gemOpt, effectiveRefs, plan.Meta)
+	text, newMeta, err := client.GenerateWithMetaContext(ctx, effectivePrompt, gemOpt, effectiveRefs, plan.Meta)
 	if !plan.Meta.IsZero() && (isSessionContextError(err) || (err == nil && strings.TrimSpace(text) == "")) {
 		if allowReactiveRollover || !accounts.ShouldFailover(err) {
 			a.Logf("Gemini session %s triggered reactive rollover (err=%v); starting fresh session with compressed context", plan.Meta.CID, err)
@@ -979,7 +991,7 @@ func (a *App) runGenerateAttemptWithClient(plan *SessionPlan, gemOpt gemini.Mode
 				}
 				effectivePrompt = rollPrompt
 				effectiveRefs = rollRefs
-				text, newMeta, err = client.GenerateWithMeta(rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{})
+				text, newMeta, err = client.GenerateWithMetaContext(ctx, rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{})
 			}
 		}
 	}
@@ -995,10 +1007,10 @@ func (a *App) runGenerateAttemptWithClient(plan *SessionPlan, gemOpt gemini.Mode
 		if note := format.ToolCorrectiveNote(kind, tutorial, plan.chatReq.ToolChoice, parsedCalls); note != "" {
 			retryPrompt, retryRefs, retryMeta := correctiveRetryInputs(effectivePrompt, effectiveRefs, note, newMeta)
 			a.Logf("Retrying tool turn with corrective prompt (kind=%q tutorial=%t continuation=%t)", kind, tutorial, !newMeta.IsZero())
-			retryText, retryNewMeta, retryErr := client.GenerateWithMeta(retryPrompt, gemOpt, retryRefs, retryMeta)
+			retryText, retryNewMeta, retryErr := client.GenerateWithMetaContext(ctx, retryPrompt, gemOpt, retryRefs, retryMeta)
 			if retryErr != nil && !retryMeta.IsZero() {
 				a.Logf("Corrective tool continuation failed (%v); retrying stateless with the full prompt", retryErr)
-				retryText, retryNewMeta, retryErr = client.GenerateWithMeta(effectivePrompt+note, gemOpt, effectiveRefs, gemini.SessionMeta{})
+				retryText, retryNewMeta, retryErr = client.GenerateWithMetaContext(ctx, effectivePrompt+note, gemOpt, effectiveRefs, gemini.SessionMeta{})
 			}
 			if retryErr != nil {
 				a.Logf("Corrective tool retry failed: %v", retryErr)
@@ -1055,8 +1067,13 @@ func (a *App) streamWithSession(
 		Extra:       resolved.Extra,
 	}
 
+	reqCtx := context.Background()
+	if r != nil {
+		reqCtx = r.Context()
+	}
+
 	if a.Pool == nil {
-		return a.streamSingleClient(w, plan, gemOpt, a.Gem, nil, onStart, onDelta)
+		return a.streamSingleClient(reqCtx, w, plan, gemOpt, a.Gem, nil, onStart, onDelta)
 	}
 
 	maxAttempts := a.poolMaxAttempts()
@@ -1065,6 +1082,9 @@ func (a *App) streamWithSession(
 	var lastErr error
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if err := reqCtx.Err(); err != nil {
+			return plan, false, err
+		}
 		acc, releaseAcc, selErr := a.Pool.Select(preferredID, tried)
 		if selErr != nil {
 			if lastErr != nil {
@@ -1083,7 +1103,7 @@ func (a *App) streamWithSession(
 		}
 
 		allowReactiveRollover := attempt+1 >= maxAttempts
-		newMeta, fullText, started, runErr := a.runStreamAttempt(w, plan, gemOpt, acc.Client, acc, allowReactiveRollover, onStart, onDelta)
+		newMeta, fullText, started, runErr := a.runStreamAttempt(reqCtx, w, plan, gemOpt, acc.Client, acc, allowReactiveRollover, onStart, onDelta)
 		if runErr == nil {
 			a.Pool.MarkSuccess(acc.Record.ID)
 			plan.AccountID = acc.Record.ID
@@ -1097,6 +1117,9 @@ func (a *App) streamWithSession(
 		lastErr = runErr
 		preferredID = ""
 
+		if reqCtx.Err() != nil {
+			return plan, started, reqCtx.Err()
+		}
 		if !started && accounts.ShouldFailover(runErr) && attempt+1 < maxAttempts {
 			a.Logf("Account %s stream failed before first byte (%v); failing over", acc.Record.Label, runErr)
 			if !plan.Meta.IsZero() {
@@ -1113,6 +1136,7 @@ func (a *App) streamWithSession(
 }
 
 func (a *App) streamSingleClient(
+	ctx context.Context,
 	w http.ResponseWriter,
 	plan *SessionPlan,
 	gemOpt gemini.ModelOptions,
@@ -1121,7 +1145,7 @@ func (a *App) streamSingleClient(
 	onStart func(plan *SessionPlan) bool,
 	onDelta func(delta string) error,
 ) (*SessionPlan, bool, error) {
-	newMeta, fullText, started, err := a.runStreamAttempt(w, plan, gemOpt, client, acc, true, onStart, onDelta)
+	newMeta, fullText, started, err := a.runStreamAttempt(ctx, w, plan, gemOpt, client, acc, true, onStart, onDelta)
 	if err != nil {
 		return plan, started, err
 	}
@@ -1130,6 +1154,7 @@ func (a *App) streamSingleClient(
 }
 
 func (a *App) runStreamAttempt(
+	ctx context.Context,
 	w http.ResponseWriter,
 	plan *SessionPlan,
 	gemOpt gemini.ModelOptions,
@@ -1159,7 +1184,7 @@ func (a *App) runStreamAttempt(
 		return onDelta(delta)
 	}
 
-	newMeta, err := client.GenerateStreamWithMeta(plan.Prompt, gemOpt, fileRefs, plan.Meta, emit)
+	newMeta, err := client.GenerateStreamWithMetaContext(ctx, plan.Prompt, gemOpt, fileRefs, plan.Meta, emit)
 	if !started && !plan.Meta.IsZero() && (isSessionContextError(err) || (err == nil && fullBuf.Len() == 0)) {
 		if allowReactiveRollover || !accounts.ShouldFailover(err) {
 			a.Logf("Gemini stream session %s triggered reactive rollover (err=%v); starting fresh session with compressed context", plan.Meta.CID, err)
@@ -1172,7 +1197,7 @@ func (a *App) runStreamAttempt(
 					}
 				}
 				fullBuf.Reset()
-				newMeta, err = client.GenerateStreamWithMeta(rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{}, emit)
+				newMeta, err = client.GenerateStreamWithMetaContext(ctx, rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{}, emit)
 			}
 		}
 	}

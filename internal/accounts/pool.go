@@ -1,6 +1,7 @@
 package accounts
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -208,13 +209,16 @@ func ValidateProxyURL(raw string) error {
 }
 
 func createTokenHTTPClient(proxyStr string) *http.Client {
-	transport := &http.Transport{}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSHandshakeTimeout = 10 * time.Second
 	if proxyStr != "" {
 		if proxyURL, err := url.Parse(proxyStr); err == nil {
 			transport.Proxy = http.ProxyURL(proxyURL)
 		}
+		transport.IdleConnTimeout = 20 * time.Second
 	} else {
 		transport.Proxy = http.ProxyFromEnvironment
+		transport.IdleConnTimeout = 30 * time.Second
 	}
 	return &http.Client{
 		Transport: transport,
@@ -670,7 +674,7 @@ func pickEarliestCooldown(candidates []*Account) *Account {
 }
 
 func ShouldFailover(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, context.Canceled) {
 		return false
 	}
 	var ue *gemini.UpstreamError
@@ -716,6 +720,9 @@ func (p *Pool) MarkSuccess(id string) {
 }
 
 func (p *Pool) MarkFailure(id string, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	acc := p.getByID(id)
 	if acc == nil || err == nil {
 		return

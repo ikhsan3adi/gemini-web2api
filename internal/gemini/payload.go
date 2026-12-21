@@ -44,7 +44,7 @@ func BuildBodyWithMeta(prompt string, modelID, thinkMode int, fileRefs []string,
 	if len(fileRefs) > 0 {
 		refs := make([]any, len(fileRefs))
 		for i, ref := range fileRefs {
-			refs[i] = []any{nil, nil, ref}
+			refs[i] = []any{[]any{ref, 1}, fmt.Sprintf("image_%d.png", i+1)}
 		}
 		inner[0] = []any{prompt, 0, nil, refs, nil, nil, 0}
 	} else {

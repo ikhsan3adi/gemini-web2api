@@ -56,3 +56,10 @@ func TestBuildURLWithBLOverride(t *testing.T) {
 		t.Errorf("BuildURL with override should use override, got %s", url2)
 	}
 }
+
+func TestBuildBodyIncludesStructuredFileRefs(t *testing.T) {
+	body := BuildBody("describe", 1, 4, []string{"/contrib_service/ttl_1d/abc123"}, nil, config.Default())
+	if !strings.Contains(body, "contrib_service") || !strings.Contains(body, "image_1.png") {
+		t.Errorf("expected structured file ref with filename in body, got %s", body)
+	}
+}
