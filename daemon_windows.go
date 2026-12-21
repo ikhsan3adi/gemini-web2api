@@ -8,8 +8,10 @@ var errDaemonUnsupported = errors.New("--background, --stop and --status are not
 
 func daemonize(_, _ string) (int, error) { return 0, errDaemonUnsupported }
 
-func processAlive(int) bool { return false }
-
 func stopProcess(string) error { return errDaemonUnsupported }
 
-func processStatus(string) (int, bool) { return 0, false }
+func probePidFile(string) (int, bool) { return 0, false }
+
+func lockPidFile(string) (*pidFileHandle, error) { return nil, errDaemonUnsupported }
+
+func pidFileReleased(string) bool { return true }

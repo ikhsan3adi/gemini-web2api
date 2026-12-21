@@ -1,4 +1,4 @@
-<!-- markdown-translator:9f45090e7cb44a7b15fe94a999f50fa053de616ca2862db828a8c0c444692930 -->
+<!-- markdown-translator:98c7875761164611619728f4fb247380112f64bd91b293dbff77800e5552e8ce -->
 # Gemini-web2api
 
 <p align="center">
@@ -130,14 +130,14 @@ docker compose up -d
 ./gemini-web2api --port 8081 --background   # or -d
 ```
 
-它打印子 PID 和日志路径，写入 pid 文件，然后退出。日志转到`~/.config/gemini-web2api/gemini-web2api.log`默认情况下。
+它会等到子进程绑定其端口后才报告成功，因此错误的配置或占用的端口会因非零退出而失败，而不是留下死掉的守护进程。日志转到`~/.config/gemini-web2api/gemini-web2api.log`默认情况下。
 
 ```bash
 ./gemini-web2api --status    # Running (pid ...) / Not running
 ./gemini-web2api --stop      # SIGTERM, graceful shutdown
 ```
 
-覆盖路径`--pid-file`和`--log-file`，或将两个默认值移到其他地方`GEMINI_WEB2API_STATE_DIR`。当记录的进程处于活动状态时，启动两次将被拒绝。 Windows 上不支持后台模式；在那里使用服务管理器或计划任务。
+覆盖路径`--pid-file`和`--log-file`，或将两个默认值移到其他地方`GEMINI_WEB2API_STATE_DIR`。服务器运行时 pid 文件被锁定，因此崩溃留下的陈旧文件报告为`Not running`并清理而不是信任。锁定期间启动两次将被拒绝。 Windows 上不支持后台模式；在那里使用服务管理器或计划任务。
 
 ## 客户端配置
 

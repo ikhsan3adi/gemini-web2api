@@ -129,14 +129,14 @@ The binary can detach itself, so no terminal, systemd unit, or `nohup` is requir
 ./gemini-web2api --port 8081 --background   # or -d
 ```
 
-It prints the child PID and log path, writes a pid file, and exits. Logs go to `~/.config/gemini-web2api/gemini-web2api.log` by default.
+It waits until the child has bound its port before reporting success, so a bad config or an occupied port fails with a non-zero exit instead of leaving a dead daemon behind. Logs go to `~/.config/gemini-web2api/gemini-web2api.log` by default.
 
 ```bash
 ./gemini-web2api --status    # Running (pid ...) / Not running
 ./gemini-web2api --stop      # SIGTERM, graceful shutdown
 ```
 
-Override the paths with `--pid-file` and `--log-file`, or move both defaults elsewhere with `GEMINI_WEB2API_STATE_DIR`. Starting twice is refused while the recorded process is alive. Background mode is not available on Windows; use a service manager or scheduled task there.
+Override the paths with `--pid-file` and `--log-file`, or move both defaults elsewhere with `GEMINI_WEB2API_STATE_DIR`. The pid file is locked while the server runs, so a stale file left by a crash is reported as `Not running` and cleaned up rather than trusted. Starting twice is refused while the lock is held. Background mode is not available on Windows; use a service manager or scheduled task there.
 
 ## Client Configuration
 

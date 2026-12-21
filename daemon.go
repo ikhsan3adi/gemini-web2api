@@ -8,9 +8,31 @@ import (
 	"strings"
 )
 
+// pidFileHandle is an exclusively locked pid file. The lock is what makes the
+// recorded pid trustworthy: only this process can hold it, so a pid that has
+// been reused by an unrelated program can never be mistaken for the server.
+type pidFileHandle struct {
+	path string
+	file *os.File
+}
+
+// release removes the pid file while the lock is still held, then drops the
+// lock. Removing before unlocking keeps a new instance from acquiring the lock
+// and then having its fresh file deleted.
+func (h *pidFileHandle) release() {
+	if h == nil {
+		return
+	}
+	if h.file == nil {
+		return
+	}
+	_ = os.Remove(h.path)
+	_ = h.file.Close()
+	h.file = nil
+}
+
 // defaultStateDir is where the pid file and daemon log live when the caller
-// does not ask for something else. It follows the user config home so a
-// background instance sits next to the config it was started with.
+// does not ask for something else.
 func defaultStateDir() string {
 	if dir := os.Getenv("GEMINI_WEB2API_STATE_DIR"); dir != "" {
 		return dir
@@ -22,11 +44,16 @@ func defaultStateDir() string {
 	return filepath.Join(home, ".config", "gemini-web2api")
 }
 
-func writePidFile(pidFile string, pid int) error {
-	if err := os.MkdirAll(filepath.Dir(pidFile), 0o755); err != nil {
-		return fmt.Errorf("create pid dir: %w", err)
+func parsePid(raw []byte) (int, error) {
+	text := strings.TrimSpace(string(raw))
+	pid, err := strconv.Atoi(text)
+	if err != nil {
+		return 0, fmt.Errorf("invalid pid %q: %w", text, err)
 	}
-	return os.WriteFile(pidFile, []byte(strconv.Itoa(pid)+"\n"), 0o644)
+	if pid <= 0 {
+		return 0, fmt.Errorf("invalid pid %q", text)
+	}
+	return pid, nil
 }
 
 func readPidFile(pidFile string) (int, error) {
@@ -34,13 +61,5 @@ func readPidFile(pidFile string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		return 0, fmt.Errorf("invalid pid file %s: %w", pidFile, err)
-	}
-	return pid, nil
-}
-
-func removePidFile(pidFile string) {
-	_ = os.Remove(pidFile)
+	return parsePid(raw)
 }

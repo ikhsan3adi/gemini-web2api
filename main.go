@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -72,7 +74,7 @@ func main() {
 		return
 	}
 	if *statusFlag {
-		if pid, ok := processStatus(pidFile); ok {
+		if pid, ok := probePidFile(pidFile); ok {
 			fmt.Printf("Running (pid %d, pid file %s)\n", pid, pidFile)
 			return
 		}
@@ -82,7 +84,7 @@ func main() {
 
 	background := *backgroundFlag || *shortBackgroundFlag
 	if background && !*foregroundFlag {
-		if pid, ok := processStatus(pidFile); ok {
+		if pid, ok := probePidFile(pidFile); ok {
 			log.Fatalf("Already running in the background (pid %d, pid file %s)", pid, pidFile)
 		}
 		pid, err := daemonize(pidFile, logFile)
@@ -91,13 +93,6 @@ func main() {
 		}
 		fmt.Printf("Started in background (pid %d)\n  Log: %s\n  Pid: %s\n  Stop: gemini-web2api --stop\n", pid, logFile, pidFile)
 		return
-	}
-	if *foregroundFlag {
-		if err := writePidFile(pidFile, os.Getpid()); err != nil {
-			log.Printf("Warning: failed to write pid file: %v", err)
-		} else {
-			defer removePidFile(pidFile)
-		}
 	}
 
 	configPath := *configFlag
@@ -179,23 +174,45 @@ func main() {
 	fmt.Println()
 
 	srv := &http.Server{
-		Addr:              fmt.Sprintf("%s:%d", cfg.Host, cfg.Port),
 		Handler:           app.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		WriteTimeout:      0,
 	}
 
+	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("Server failed: %v", err)
+	}
+
+	// The pid file is published only after the port is bound, so a parent
+	// waiting for --background readiness never sees a half-started child.
+	if *foregroundFlag {
+		handle, lockErr := lockPidFile(pidFile)
+		if lockErr != nil {
+			_ = ln.Close()
+			log.Fatalf("Failed to record pid file: %v", lockErr)
+		}
+		defer handle.release()
+	}
+
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	serveErr := make(chan error, 1)
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("Server failed: %v", err)
-		}
+		serveErr <- srv.Serve(ln)
 	}()
 
-	<-stopCtx.Done()
-	log.Println("Shutting down server gracefully...")
+	select {
+	case <-stopCtx.Done():
+		log.Println("Shutting down server gracefully...")
+	case err := <-serveErr:
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatalf("Server failed: %v", err)
+		}
+		return
+	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

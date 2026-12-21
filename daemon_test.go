@@ -6,27 +6,45 @@ import (
 	"testing"
 )
 
-func TestPidFileRoundTrip(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "nested", "gw.pid")
+func TestParsePid(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    int
+		wantErr bool
+	}{
+		{name: "plain", raw: "4242\n", want: 4242},
+		{name: "no newline", raw: "4242", want: 4242},
+		{name: "trimmed", raw: "  4242  \n", want: 4242},
+		{name: "empty", raw: "", wantErr: true},
+		{name: "not a number", raw: "abc\n", wantErr: true},
+		{name: "zero", raw: "0\n", wantErr: true},
+		{name: "negative", raw: "-5\n", wantErr: true},
+	}
 
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parsePid([]byte(tt.raw))
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("parsePid(%q) = %d, want error", tt.raw, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("parsePid(%q): %v", tt.raw, err)
+			}
+			if got != tt.want {
+				t.Errorf("parsePid(%q) = %d, want %d", tt.raw, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestReadPidFileMissing(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "missing.pid")
 	if _, err := readPidFile(pidFile); !os.IsNotExist(err) {
-		t.Fatalf("readPidFile on missing file = %v, want not-exist", err)
-	}
-
-	if err := writePidFile(pidFile, 4242); err != nil {
-		t.Fatalf("writePidFile: %v", err)
-	}
-	pid, err := readPidFile(pidFile)
-	if err != nil {
-		t.Fatalf("readPidFile: %v", err)
-	}
-	if pid != 4242 {
-		t.Errorf("readPidFile = %d, want 4242", pid)
-	}
-
-	removePidFile(pidFile)
-	if _, err := readPidFile(pidFile); !os.IsNotExist(err) {
-		t.Errorf("readPidFile after remove = %v, want not-exist", err)
+		t.Errorf("readPidFile = %v, want not-exist", err)
 	}
 }
 
@@ -44,12 +62,5 @@ func TestDefaultStateDir(t *testing.T) {
 	want := filepath.Join(home, ".config", "gemini-web2api")
 	if got := defaultStateDir(); got != want {
 		t.Errorf("defaultStateDir = %q, want %q", got, want)
-	}
-}
-
-func TestProcessStatusWithoutPidFile(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "missing.pid")
-	if pid, ok := processStatus(pidFile); ok || pid != 0 {
-		t.Errorf("processStatus = (%d, %t), want (0, false)", pid, ok)
 	}
 }
