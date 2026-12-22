@@ -287,12 +287,10 @@ func (c *Client) prepareRequestConfig() (config.Config, CookieInfo) {
 // is filled and the request is marked temporary. Personal accounts need 40: with
 // 0 upstream answers with Flash-Lite. Workspace accounts reject 40 and need 0,
 // which is why a rejected request is retried with the fallback value. The bool
-// reports whether temporary flags are required.
+// reports whether temporary flags are required. Helium (mode 1) answers without
+// the slot, but several times slower.
 func applyNoHangSlot(signedIn bool, mode int) bool {
-	if !signedIn || (mode != 3 && mode != 8) {
-		return false
-	}
-	return true
+	return signedIn && (mode == 1 || mode == 3 || mode == 8)
 }
 
 // isNoHangRetryable reports whether upstream rejected the anti-hang slot value.
