@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/url"
 	"regexp"
 	"strings"
@@ -204,6 +203,7 @@ func BuildToolChoiceInstruction(toolChoice any) string {
 func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 	var parts []string
 	var images []Image
+	reminder := ""
 
 	strChoice, isStr := req.ToolChoice.(string)
 	if (!isStr || strChoice != "none") && len(req.Tools) > 0 {
@@ -228,18 +228,9 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 
 		if len(toolDefs) > 0 {
 			constraint := BuildToolChoiceInstruction(req.ToolChoice)
-			defsJSON, _ := json.Marshal(toolDefs)
-			// Tool slimming: if tool definitions exceed 30KB, re-marshal with name+description only.
-			if len(defsJSON) > 30000 {
-				log.Printf("Tool defs too large (%d bytes), slimming to name+description only", len(defsJSON))
-				slimmed := make([]models.OpenAIFunction, len(toolDefs))
-				for i, fn := range toolDefs {
-					slimmed[i] = models.OpenAIFunction{
-						Name:        fn.Name,
-						Description: fn.Description,
-					}
-				}
-				defsJSON, _ = json.Marshal(slimmed)
+			specs := make([]toolSpec, len(toolDefs))
+			for i, fn := range toolDefs {
+				specs[i] = toolSpec{Name: fn.Name, Description: fn.Description, Parameters: fn.Parameters}
 			}
 			parts = append(parts, fmt.Sprintf(
 				"# Tool Use\n\n"+
@@ -251,9 +242,10 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 					"You may emit multiple tool_call blocks, one per tool. "+
 					"When calling tools, output ONLY the tool_call block(s) and never invent tool results.\n\n"+
 					"Available tools:\n%s%s",
-				string(defsJSON),
+				marshalToolSpecs(specs),
 				constraint,
 			))
+			reminder = ToolReminder
 		}
 	}
 
@@ -319,6 +311,9 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 		}
 	}
 
+	if reminder != "" {
+		parts = append(parts, reminder)
+	}
 	return strings.Join(parts, "\n\n"), images, nil
 }
 

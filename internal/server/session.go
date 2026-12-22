@@ -344,6 +344,14 @@ func (m *SessionManager) Prepare(r *http.Request, modelName string, chatReq mode
 			toolsForTurn = chatReq.Tools
 		}
 
+		// the definitions went out with an earlier turn; the protocol is named again at the end of every one
+		remind := func(prompt string) string {
+			if len(chatReq.Tools) == 0 || len(toolsForTurn) > 0 || toolChoiceDisabled(chatReq.ToolChoice) {
+				return prompt
+			}
+			return prompt + "\n\n" + format.ToolReminder
+		}
+
 		deltaReq := models.OpenAIChatRequest{
 			Messages:   delta,
 			Tools:      toolsForTurn,
@@ -354,6 +362,7 @@ func (m *SessionManager) Prepare(r *http.Request, modelName string, chatReq mode
 		if err != nil {
 			return nil, err
 		}
+		prompt = remind(prompt)
 		promptTokens = estimateTokens(prompt)
 
 		if prevTokens+promptTokens >= rolloverLimit {
@@ -394,6 +403,7 @@ func (m *SessionManager) Prepare(r *http.Request, modelName string, chatReq mode
 				if err != nil {
 					return nil, err
 				}
+				prompt = remind(prompt)
 				promptTokens = estimateTokens(prompt)
 			}
 		}
