@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -113,7 +114,7 @@ func NewClient(cfg config.Config) *Client {
 	}
 }
 
-func (c *Client) preferredNoHangSlot() (slot int, alternate int, confirmed bool) {
+func (c *Client) preferredNoHangSlot() (slot int, alternate int) {
 	c.noHangMu.Lock()
 	defer c.noHangMu.Unlock()
 	if c.noHangConfirmed {
@@ -121,9 +122,9 @@ func (c *Client) preferredNoHangSlot() (slot int, alternate int, confirmed bool)
 		if c.noHangSlotVal == alt {
 			alt = c.Cfg.NoHangSlot
 		}
-		return c.noHangSlotVal, alt, true
+		return c.noHangSlotVal, alt
 	}
-	return c.Cfg.NoHangSlot, c.Cfg.NoHangSlotFallback, false
+	return c.Cfg.NoHangSlot, c.Cfg.NoHangSlotFallback
 }
 
 func (c *Client) recordNoHangSlot(slot int) {
@@ -283,33 +284,36 @@ func (c *Client) prepareRequestConfig() (config.Config, CookieInfo) {
 
 // applyNoHangSlot keeps paid routing modes from stalling upstream. Neon (mode 3)
 // and Carbon (mode 8) intermittently hang on signed-in sessions unless inner[49]
-// is filled and the request is marked temporary. Slot 0 is what the web client
-// sends and what Workspace accounts accept; personal accounts may need 40,
-// which is why the mode is retried with the fallback value when the first choice
-// is rejected. The bool reports whether temporary flags are required.
+// is filled and the request is marked temporary. Personal accounts need 40: with
+// 0 upstream answers with Flash-Lite. Workspace accounts reject 40 and need 0,
+// which is why a rejected request is retried with the fallback value. The bool
+// reports whether temporary flags are required. Helium (mode 1) answers without
+// the slot, but several times slower.
 func applyNoHangSlot(signedIn bool, mode int) bool {
-	if !signedIn || (mode != 3 && mode != 8) {
-		return false
-	}
-	return true
+	return signedIn && (mode == 1 || mode == 3 || mode == 8)
 }
 
-// isNoHangRetryable reports whether a failed attempt may have used the wrong
-// anti-hang slot value. Upstream rejects a mismatched value either immediately
-// with BardErrorInfo 1061 or by not answering at all until the client timeout.
+// isNoHangRetryable reports whether upstream rejected the anti-hang slot value.
+// A slow answer is not a reason to change it: high thinking takes long, and a
+// personal account sent slot 0 is answered by Flash-Lite instead.
 func isNoHangRetryable(err error) bool {
 	var ue *UpstreamError
-	if !errors.As(err, &ue) {
-		return false
+	return errors.As(err, &ue) && ue.Kind == "bard" && strings.Contains(ue.Msg, "BardErrorInfo [1061]")
+}
+
+// reServedModel matches the model id and display name upstream reports with an answer.
+var reServedModel = regexp.MustCompile(`\\"[0-9a-f]{16}\\",null,null,\\"([^"\\]{1,40})\\"`)
+
+// checkServedModel fails when upstream silently answers a request for a named model with Flash-Lite,
+// as it does once a limit is reached or a request looks wrong to it.
+func checkServedModel(opt ModelOptions, raw string) error {
+	if opt.ModelHeader == "" || opt.ModelName == "gemini-auto" || strings.Contains(opt.ModelName, "flash-lite") {
+		return nil
 	}
-	switch ue.Kind {
-	case "bard":
-		return strings.Contains(ue.Msg, "BardErrorInfo [1061]")
-	case "transport":
-		return strings.Contains(ue.Msg, "timeout") || strings.Contains(ue.Msg, "deadline")
-	default:
-		return false
+	if m := reServedModel.FindStringSubmatch(raw); m != nil && strings.Contains(m[1], "Flash-Lite") {
+		return &UpstreamError{Kind: "downgrade", Msg: fmt.Sprintf("asked for %s but %s answered", opt.ModelName, m[1])}
 	}
+	return nil
 }
 
 func (c *Client) refreshSessionOnStatus(status int, cfg *config.Config, cookieInfo CookieInfo) bool {
@@ -327,8 +331,6 @@ func (c *Client) refreshSessionOnStatus(status int, cfg *config.Config, cookieIn
 	}
 	return changed || (newXSRF != "" && newXSRF != prevXSRF)
 }
-
-const noHangProbeTimeout = 45 * time.Second
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
@@ -376,8 +378,11 @@ func (c *Client) GenerateWithMetaContext(ctx context.Context, prompt string, opt
 	extra[59] = reqUUID
 
 	modelHdr, effectiveMode := c.resolveModelHeader(opt, reqUUID)
+	if modelHdr == "" { // signed out: no model was asked for by name
+		opt.ModelHeader = ""
+	}
 	noHang := applyNoHangSlot(cookieInfo.Cookie != "", effectiveMode)
-	primarySlot, fallbackSlot, slotConfirmed := c.preferredNoHangSlot()
+	primarySlot, fallbackSlot := c.preferredNoHangSlot()
 	activeSlot := primarySlot
 	if noHang {
 		// Upstream only honors the anti-hang slot on temporary-chat requests.
@@ -388,7 +393,6 @@ func (c *Client) GenerateWithMetaContext(ctx context.Context, prompt string, opt
 			extra[49] = primarySlot
 		} else if v, ok := extra[49].(int); ok {
 			activeSlot = v
-			slotConfirmed = true
 		}
 	}
 	bodyStr := BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
@@ -410,46 +414,21 @@ func (c *Client) GenerateWithMetaContext(ctx context.Context, prompt string, opt
 			return "", SessionMeta{}, err
 		}
 
-		reqCtx := ctx
-		var cancelAttempt context.CancelFunc
-		if noHang && !slotConfirmed && !noHangSwitched && primarySlot != fallbackSlot &&
-			(c.Cfg.RequestTimeoutSec <= 0 || time.Duration(c.Cfg.RequestTimeoutSec)*time.Second > noHangProbeTimeout) {
-			reqCtx, cancelAttempt = context.WithTimeout(ctx, noHangProbeTimeout)
-		}
-
-		req, err := http.NewRequestWithContext(reqCtx, "POST", reqURL, strings.NewReader(bodyStr))
+		req, err := http.NewRequestWithContext(ctx, "POST", reqURL, strings.NewReader(bodyStr))
 		if err != nil {
-			if cancelAttempt != nil {
-				cancelAttempt()
-			}
 			return "", SessionMeta{}, err
 		}
 		req.Header = headers.Clone()
 
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
-			if cancelAttempt != nil {
-				cancelAttempt()
-			}
 			if ctx.Err() != nil {
 				return "", SessionMeta{}, ctx.Err()
 			}
 			lastErr = &UpstreamError{Kind: "transport", Msg: err.Error()}
-			if noHang && !noHangSwitched && primarySlot != fallbackSlot && isNoHangRetryable(lastErr) {
-				c.Logf("No-hang slot %d failed; retrying with %d", activeSlot, fallbackSlot)
-				activeSlot = fallbackSlot
-				extra[49] = fallbackSlot
-				bodyStr = BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
-				noHangSwitched = true
-				attempt--
-				continue
-			}
 		} else {
 			if err := c.triageStatus(resp); err != nil {
 				_ = resp.Body.Close()
-				if cancelAttempt != nil {
-					cancelAttempt()
-				}
 				// 405 = BL expired, 400 = stale/missing XSRF or BL. Refresh once and retry without consuming an attempt.
 				if !blRefreshed && (resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusBadRequest) {
 					blRefreshed = true
@@ -465,24 +444,15 @@ func (c *Client) GenerateWithMetaContext(ctx context.Context, prompt string, opt
 			} else {
 				rawBytes, err := io.ReadAll(resp.Body)
 				_ = resp.Body.Close()
-				if cancelAttempt != nil {
-					cancelAttempt()
-				}
 				if err != nil {
 					if ctx.Err() != nil {
 						return "", SessionMeta{}, ctx.Err()
 					}
 					lastErr = &UpstreamError{Kind: "transport", Msg: err.Error()}
-					if noHang && !noHangSwitched && primarySlot != fallbackSlot && isNoHangRetryable(lastErr) {
-						c.Logf("No-hang slot %d timed out; retrying with %d", activeSlot, fallbackSlot)
-						activeSlot = fallbackSlot
-						extra[49] = fallbackSlot
-						bodyStr = BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
-						noHangSwitched = true
-						attempt--
-						continue
-					}
 				} else {
+					if err := checkServedModel(opt, string(rawBytes)); err != nil {
+						return "", SessionMeta{}, err
+					}
 					text, newMeta, err := ExtractResponseWithMeta(string(rawBytes))
 					if err != nil {
 						lastErr = &UpstreamError{Kind: "bard", Msg: err.Error()}
@@ -548,8 +518,11 @@ func (c *Client) GenerateStreamWithMetaContext(ctx context.Context, prompt strin
 	extra[59] = reqUUID
 
 	modelHdr, effectiveMode := c.resolveModelHeader(opt, reqUUID)
+	if modelHdr == "" { // signed out: no model was asked for by name
+		opt.ModelHeader = ""
+	}
 	noHang := applyNoHangSlot(cookieInfo.Cookie != "", effectiveMode)
-	primarySlot, fallbackSlot, slotConfirmed := c.preferredNoHangSlot()
+	primarySlot, fallbackSlot := c.preferredNoHangSlot()
 	activeSlot := primarySlot
 	if noHang {
 		cfg.TemporaryChats = true
@@ -557,7 +530,6 @@ func (c *Client) GenerateStreamWithMetaContext(ctx context.Context, prompt strin
 			extra[49] = primarySlot
 		} else if v, ok := extra[49].(int); ok {
 			activeSlot = v
-			slotConfirmed = true
 		}
 	}
 	bodyStr := BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
@@ -581,46 +553,21 @@ func (c *Client) GenerateStreamWithMetaContext(ctx context.Context, prompt strin
 		}
 		parser.ResetBuffer()
 
-		reqCtx := ctx
-		var cancelAttempt context.CancelFunc
-		if noHang && !slotConfirmed && !noHangSwitched && primarySlot != fallbackSlot &&
-			(c.Cfg.RequestTimeoutSec <= 0 || time.Duration(c.Cfg.RequestTimeoutSec)*time.Second > noHangProbeTimeout) {
-			reqCtx, cancelAttempt = context.WithTimeout(ctx, noHangProbeTimeout)
-		}
-
-		req, err := http.NewRequestWithContext(reqCtx, "POST", reqURL, strings.NewReader(bodyStr))
+		req, err := http.NewRequestWithContext(ctx, "POST", reqURL, strings.NewReader(bodyStr))
 		if err != nil {
-			if cancelAttempt != nil {
-				cancelAttempt()
-			}
 			return SessionMeta{}, err
 		}
 		req.Header = headers.Clone()
 
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
-			if cancelAttempt != nil {
-				cancelAttempt()
-			}
 			if ctx.Err() != nil {
 				return SessionMeta{}, ctx.Err()
 			}
 			lastErr = &UpstreamError{Kind: "transport", Msg: err.Error()}
-			if noHang && !noHangSwitched && primarySlot != fallbackSlot && isNoHangRetryable(lastErr) {
-				c.Logf("No-hang slot %d failed; retrying stream with %d", activeSlot, fallbackSlot)
-				activeSlot = fallbackSlot
-				extra[49] = fallbackSlot
-				bodyStr = BuildBodyWithMeta(prompt, effectiveMode, opt.ThinkMode, fileRefs, extra, cfg, meta)
-				noHangSwitched = true
-				attempt--
-				continue
-			}
 		} else {
 			if err := c.triageStatus(resp); err != nil {
 				_ = resp.Body.Close()
-				if cancelAttempt != nil {
-					cancelAttempt()
-				}
 				if !blRefreshed && (resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusBadRequest) {
 					blRefreshed = true
 					if c.refreshSessionOnStatus(resp.StatusCode, &cfg, cookieInfo) {
@@ -633,11 +580,8 @@ func (c *Client) GenerateStreamWithMetaContext(ctx context.Context, prompt strin
 				}
 				lastErr = err
 			} else {
-				err = c.streamAttempt(resp.Body, parser, emit)
+				err = c.streamAttempt(resp.Body, parser, opt, emit)
 				_ = resp.Body.Close()
-				if cancelAttempt != nil {
-					cancelAttempt()
-				}
 				if err == nil {
 					if noHang {
 						c.recordNoHangSlot(activeSlot)
@@ -647,7 +591,8 @@ func (c *Client) GenerateStreamWithMetaContext(ctx context.Context, prompt strin
 				if ctx.Err() != nil {
 					return SessionMeta{}, ctx.Err()
 				}
-				if isClientDisconnect(err) {
+				var ue *UpstreamError
+				if isClientDisconnect(err) || (errors.As(err, &ue) && ue.Kind == "downgrade") {
 					return SessionMeta{}, err
 				}
 				if noHang && !noHangSwitched && primarySlot != fallbackSlot && isNoHangRetryable(err) {
@@ -674,11 +619,14 @@ func (c *Client) GenerateStreamWithMetaContext(ctx context.Context, prompt strin
 	return SessionMeta{}, lastErr
 }
 
-func (c *Client) streamAttempt(body io.Reader, parser *StreamParser, emit func(string) error) error {
+func (c *Client) streamAttempt(body io.Reader, parser *StreamParser, opt ModelOptions, emit func(string) error) error {
 	reader := bufio.NewReader(body)
 	for {
 		lineBytes, err := reader.ReadBytes('\n')
 		if len(lineBytes) > 0 {
+			if err := checkServedModel(opt, string(lineBytes)); err != nil {
+				return err
+			}
 			deltas, parseErr := parser.Feed(string(lineBytes))
 			if parseErr != nil {
 				return &UpstreamError{Kind: "bard", Msg: parseErr.Error()}

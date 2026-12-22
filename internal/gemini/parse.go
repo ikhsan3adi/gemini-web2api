@@ -10,9 +10,9 @@ import (
 var (
 	reCodeExec    = regexp.MustCompile(`(?s)\x60\x60\x60(?:python|javascript|text)\?code_(?:reference|stdout)&code_event_index=\d+\n.*?\x60\x60\x60\n?`)
 	reCardContent = regexp.MustCompile(`http://googleusercontent\.com/card_content/\d+\n?`)
-	// BardErrorInfo appears both as "BardErrorInfo [1061]" and as a serialized
-	// google.rpc.Status entry: "BardErrorInfo",[1061,"..."]. Match both shapes.
-	reBardError = regexp.MustCompile(`BardErrorInfo"?\s*[,\[]\s*\[?\s*(\d+)`)
+	// The serialized google.rpc.Status entry: "...BardErrorInfo",[1061,"..."]. An answer that quotes one has its
+	// quotation marks escaped, and must not be taken for a rejection.
+	reBardError = regexp.MustCompile(`BardErrorInfo",\s*\[(\d+)`)
 )
 
 func CleanText(text string, strip bool) string {

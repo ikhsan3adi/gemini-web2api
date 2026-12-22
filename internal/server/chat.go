@@ -30,7 +30,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		modelStr = a.Cfg.DefaultModel
 	}
 
-	resolved, err := a.resolveModel(modelStr)
+	resolved, err := a.resolveModel(models.WithEffort(modelStr, req.ReasoningEffort))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
 		return

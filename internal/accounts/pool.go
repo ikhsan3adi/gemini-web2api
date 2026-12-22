@@ -707,7 +707,7 @@ func ShouldFailover(err error) bool {
 		return false
 	}
 	switch ue.Kind {
-	case "transport":
+	case "transport", "downgrade":
 		return true
 	case "http":
 		return ue.Status == http.StatusTooManyRequests ||
@@ -810,7 +810,7 @@ func computeCooldown(baseSec int, consecutive int, err error) time.Duration {
 	case "transport":
 		step := min(baseSec, 30)
 		return time.Duration(step*min(consecutive, 5)) * time.Second
-	case "bard":
+	case "bard", "downgrade":
 		if ShouldFailover(err) {
 			return time.Duration(min(baseSec*consecutive, maxSec)) * time.Second
 		}

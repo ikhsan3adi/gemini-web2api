@@ -285,6 +285,23 @@ func Resolve(modelName, defaultName string, dynamic ...DynamicModel) (Resolved, 
 	}, nil
 }
 
+// WithEffort adds the think level an OpenAI reasoning effort asks for to a model name. A name that
+// already carries @think keeps it, and an unknown effort changes nothing.
+func WithEffort(modelName, effort string) string {
+	if strings.Contains(modelName, "@think=") {
+		return modelName
+	}
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal", "low":
+		return modelName + "@think=4"
+	case "medium":
+		return modelName + "@think=2"
+	case "high", "xhigh", "max":
+		return modelName + "@think=0"
+	}
+	return modelName
+}
+
 func lookupDynamic(modelName string, dynamic []DynamicModel) (DynamicModel, bool) {
 	name := strings.ToLower(modelName)
 	for _, dm := range dynamic {

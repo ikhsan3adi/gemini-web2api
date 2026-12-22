@@ -30,7 +30,9 @@ func (a *App) handleResponses(w http.ResponseWriter, r *http.Request) {
 		modelStr = a.Cfg.DefaultModel
 	}
 
-	resolved, err := a.resolveModel(modelStr)
+	reasoning, _ := req["reasoning"].(map[string]any)
+	effort, _ := reasoning["effort"].(string)
+	resolved, err := a.resolveModel(models.WithEffort(modelStr, effort))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
 		return
