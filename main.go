@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/config"
-	"github.com/ikhsan3adi/gemini-web2api/internal/models"
 	"github.com/ikhsan3adi/gemini-web2api/internal/server"
 )
 
@@ -48,7 +47,7 @@ func main() {
 	configFlag := flag.String("config", "", "Config file path")
 	cookieFlag := flag.String("cookie-file", "", "Cookie file path")
 	accountsFlag := flag.String("accounts-file", "", "Accounts store JSON file path")
-	strategyFlag := flag.String("account-strategy", "", "Multi-account selection strategy (round_robin, least_used, failover)")
+	strategyFlag := flag.String("account-strategy", "", "Multi-account selection strategy (round_robin, least_used, failover, most_headroom)")
 	adminFlag := flag.Bool("admin", false, "Enable /admin web UI and account management API")
 	adminTokenFlag := flag.String("admin-token", "", "Admin token for /admin/api/* (enables admin UI)")
 	proxyFlag := flag.String("proxy", "", "HTTP proxy URL")
@@ -169,9 +168,10 @@ func main() {
 		log.Printf("Discovered %d account models via otAQ7b", len(d))
 	}
 
-	modelKeys := make([]string, 0, len(models.MODELS))
-	for k := range models.MODELS {
-		modelKeys = append(modelKeys, k)
+	listed := app.ListedModels()
+	modelKeys := make([]string, 0, len(listed))
+	for _, m := range listed {
+		modelKeys = append(modelKeys, m.Name)
 	}
 
 	cookieStatus := "none (anonymous)"
@@ -245,6 +245,7 @@ func main() {
 
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go app.Pool.WatchUsage(stopCtx)
 
 	serveErr := make(chan error, 1)
 	go func() {

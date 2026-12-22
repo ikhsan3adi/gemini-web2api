@@ -2,8 +2,6 @@ package server
 
 import (
 	"net/http"
-
-	"github.com/ikhsan3adi/gemini-web2api/internal/models"
 )
 
 func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -12,12 +10,10 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	modelNames := make([]string, 0, len(models.MODELS))
-	for k := range models.MODELS {
-		modelNames = append(modelNames, k)
-	}
-	for _, dm := range a.dynamicModels() {
-		modelNames = append(modelNames, dm.Name)
+	listed := a.ListedModels()
+	modelNames := make([]string, 0, len(listed))
+	for _, m := range listed {
+		modelNames = append(modelNames, m.Name)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -29,22 +25,13 @@ func (a *App) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleModels(w http.ResponseWriter, r *http.Request) {
 	var data []map[string]any
-	for name, m := range models.MODELS {
+	for _, m := range a.ListedModels() {
 		data = append(data, map[string]any{
-			"id":          name,
+			"id":          m.Name,
 			"object":      "model",
 			"created":     1700000000,
 			"owned_by":    "google",
 			"description": m.Desc,
-		})
-	}
-	for _, dm := range a.dynamicModels() {
-		data = append(data, map[string]any{
-			"id":          dm.Name,
-			"object":      "model",
-			"created":     1700000000,
-			"owned_by":    "google",
-			"description": dm.Desc,
 		})
 	}
 
@@ -56,19 +43,11 @@ func (a *App) handleModels(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) handleGoogleModels(w http.ResponseWriter, r *http.Request) {
 	var modelList []map[string]any
-	for name, m := range models.MODELS {
+	for _, m := range a.ListedModels() {
 		modelList = append(modelList, map[string]any{
-			"name":                       "models/" + name,
-			"displayName":                name,
+			"name":                       "models/" + m.Name,
+			"displayName":                m.Name,
 			"description":                m.Desc,
-			"supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"},
-		})
-	}
-	for _, dm := range a.dynamicModels() {
-		modelList = append(modelList, map[string]any{
-			"name":                       "models/" + dm.Name,
-			"displayName":                dm.Name,
-			"description":                dm.Desc,
 			"supportedGenerationMethods": []string{"generateContent", "streamGenerateContent"},
 		})
 	}

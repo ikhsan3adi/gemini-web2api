@@ -643,6 +643,7 @@ dialog.modal::backdrop { background: rgba(20, 19, 17, .45); -webkit-backdrop-fil
         <div class="segmented">
           <label title="Rotate through healthy accounts in order"><input type="radio" name="strategy" value="round_robin"><span>Round robin</span></label>
           <label title="Prefer the healthy account with the fewest requests"><input type="radio" name="strategy" value="least_used"><span>Least used</span></label>
+          <label title="Prefer the account with the most of its five-hour and weekly limits left"><input type="radio" name="strategy" value="most_headroom"><span>Most headroom</span></label>
           <label title="Use the first healthy account; move on only when it fails"><input type="radio" name="strategy" value="failover"><span>Failover</span></label>
         </div>
       </fieldset>
@@ -852,7 +853,7 @@ dialog.modal::backdrop { background: rgba(20, 19, 17, .45); -webkit-backdrop-fil
   const MODEL_LIMIT = 6;
   const API = '/admin/api';
 
-  const STRATEGIES = { round_robin: 'Round robin', least_used: 'Least used', failover: 'Failover' };
+  const STRATEGIES = { round_robin: 'Round robin', least_used: 'Least used', failover: 'Failover', most_headroom: 'Most headroom' };
   const STATUS_LABEL = { healthy: 'Healthy', cooldown: 'Cooldown', error: 'Error', disabled: 'Disabled', idle: 'Idle' };
   const SOURCE_LABEL = { store: 'store', config: 'config.json', cookie_file: 'cookie file' };
   const READONLY_TIP = {

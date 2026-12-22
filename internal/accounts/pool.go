@@ -24,9 +24,10 @@ import (
 )
 
 const (
-	StrategyRoundRobin = "round_robin"
-	StrategyLeastUsed  = "least_used"
-	StrategyFailover   = "failover"
+	StrategyRoundRobin   = "round_robin"
+	StrategyLeastUsed    = "least_used"
+	StrategyFailover     = "failover"
+	StrategyMostHeadroom = "most_headroom"
 
 	SourceStore      = "store"
 	SourceConfig     = "config"
@@ -54,6 +55,12 @@ type accountStats struct {
 	lastErrorAt      time.Time
 	lastError        string
 	cooldownUntil    time.Time
+
+	usage              gemini.Usage
+	usageAt            time.Time
+	usageRequests      int64 // value of requests that the reading already covers
+	usageTriedAt       time.Time
+	usageTriedRequests int64
 }
 
 type Account struct {
@@ -94,6 +101,11 @@ type AccountView struct {
 	LastError            string   `json:"last_error"`
 	CooldownUntil        string   `json:"cooldown_until"`
 	CooldownRemainingSec int64    `json:"cooldown_remaining_sec"`
+	FiveHourUsed         *float64 `json:"five_hour_used"`
+	FiveHourResetsAt     string   `json:"five_hour_resets_at"`
+	WeeklyUsed           *float64 `json:"weekly_used"`
+	WeeklyResetsAt       string   `json:"weekly_resets_at"`
+	UsageCheckedAt       string   `json:"usage_checked_at"`
 	DiscoveredModels     []string `json:"discovered_models"`
 	CreatedAt            string   `json:"created_at"`
 	UpdatedAt            string   `json:"updated_at"`
@@ -173,6 +185,7 @@ type Pool struct {
 	cooldownSec int
 	logf        func(format string, args ...any)
 	now         func() time.Time
+	fetchUsage  func(context.Context, *Account) (gemini.Usage, error)
 
 	accounts  []*Account
 	anonymous *Account
@@ -181,7 +194,7 @@ type Pool struct {
 
 func ValidStrategy(s string) bool {
 	switch s {
-	case StrategyRoundRobin, StrategyLeastUsed, StrategyFailover:
+	case StrategyRoundRobin, StrategyLeastUsed, StrategyFailover, StrategyMostHeadroom:
 		return true
 	default:
 		return false
@@ -307,7 +320,10 @@ func NewPool(cfg config.Config, storePath string, logf func(string, ...any)) (*P
 		cooldownSec: cooldownSec,
 		logf:        logf,
 		now:         time.Now,
-		anonymous:   anon,
+		fetchUsage: func(ctx context.Context, acc *Account) (gemini.Usage, error) {
+			return acc.Client.FetchUsage(ctx)
+		},
+		anonymous: anon,
 	}
 
 	seenID := make(map[string]bool)
@@ -556,6 +572,7 @@ func (p *Pool) Select(preferredID string, exclude map[string]bool) (*Account, fu
 		return p.anonymous, p.acquireLocked(p.anonymous, now), nil
 	}
 
+	var preferred *Account
 	if preferredID != "" && (exclude == nil || !exclude[preferredID]) {
 		for _, acc := range p.accounts {
 			if acc.Record.ID == preferredID && acc.Record.Enabled {
@@ -563,11 +580,14 @@ func (p *Pool) Select(preferredID string, exclude map[string]bool) (*Account, fu
 				cooled := !acc.stats.cooldownUntil.IsZero() && now.Before(acc.stats.cooldownUntil)
 				acc.stats.mu.Unlock()
 				if !cooled {
-					return acc, p.acquireLocked(acc, now), nil
+					preferred = acc
 				}
 				break
 			}
 		}
+	}
+	if preferred != nil && p.strategy != StrategyMostHeadroom {
+		return preferred, p.acquireLocked(preferred, now), nil
 	}
 
 	var ready []*Account
@@ -602,6 +622,11 @@ func (p *Pool) Select(preferredID string, exclude map[string]bool) (*Account, fu
 			chosen = ready[0]
 		case StrategyLeastUsed:
 			chosen = pickLeastUsed(ready)
+		case StrategyMostHeadroom:
+			chosen = pickMostHeadroom(ready, now, preferred == nil)
+			if preferred != nil && !shouldMove(preferred, chosen, now) {
+				chosen = preferred
+			}
 		default:
 			idx := p.rrIndex % uint64(len(ready))
 			p.rrIndex++
@@ -860,7 +885,13 @@ func (p *Pool) viewOf(acc *Account, now time.Time) AccountView {
 	lastErrAt := acc.stats.lastErrorAt
 	lastErr := acc.stats.lastError
 	cdUntil := acc.stats.cooldownUntil
+	usage, usageAt := acc.stats.usage, acc.stats.usageAt
 	acc.stats.mu.Unlock()
+
+	var fiveHourUsed, weeklyUsed *float64
+	if !usageAt.IsZero() {
+		fiveHourUsed, weeklyUsed = &usage.FiveHour.Used, &usage.Weekly.Used
+	}
 
 	var cdRem int64
 	if !cdUntil.IsZero() && now.Before(cdUntil) {
@@ -913,6 +944,11 @@ func (p *Pool) viewOf(acc *Account, now time.Time) AccountView {
 		LastError:            lastErr,
 		CooldownUntil:        fmtTime(cdUntil),
 		CooldownRemainingSec: cdRem,
+		FiveHourUsed:         fiveHourUsed,
+		FiveHourResetsAt:     fmtTime(usage.FiveHour.ResetsAt),
+		WeeklyUsed:           weeklyUsed,
+		WeeklyResetsAt:       fmtTime(usage.Weekly.ResetsAt),
+		UsageCheckedAt:       fmtTime(usageAt),
 		DiscoveredModels:     discovered,
 		CreatedAt:            acc.Record.CreatedAt,
 		UpdatedAt:            acc.Record.UpdatedAt,
@@ -997,7 +1033,7 @@ func (p *Pool) persistLocked() error {
 func (p *Pool) SetStrategy(strategy string) error {
 	strategy = strings.TrimSpace(strategy)
 	if !ValidStrategy(strategy) {
-		return fmt.Errorf("invalid strategy %q (valid: round_robin, least_used, failover)", strategy)
+		return fmt.Errorf("invalid strategy %q (valid: round_robin, least_used, failover, most_headroom)", strategy)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
