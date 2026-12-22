@@ -17,17 +17,9 @@ type Image struct {
 }
 
 func BuildToolPrompt(defs []models.GoogleFunctionDeclaration) string {
-	specBytes, _ := json.Marshal(defs)
-	// Tool slimming: if tool definitions exceed 30KB, re-marshal with name+description only.
-	if len(specBytes) > 30000 {
-		slimmed := make([]models.GoogleFunctionDeclaration, len(defs))
-		for i, d := range defs {
-			slimmed[i] = models.GoogleFunctionDeclaration{
-				Name:        d.Name,
-				Description: d.Description,
-			}
-		}
-		specBytes, _ = json.Marshal(slimmed)
+	specs := make([]toolSpec, len(defs))
+	for i, d := range defs {
+		specs[i] = toolSpec{Name: d.Name, Description: d.Description, Parameters: d.Parameters}
 	}
 	return fmt.Sprintf(
 		"# Tool Use\n\n"+
@@ -42,7 +34,7 @@ func BuildToolPrompt(defs []models.GoogleFunctionDeclaration) string {
 			"- You may call multiple tools with multiple blocks\n"+
 			"- After receiving a [Tool result for ...], use that data to answer the user\n\n"+
 			"Available tools:\n%s",
-		string(specBytes),
+		marshalToolSpecs(specs),
 	)
 }
 
