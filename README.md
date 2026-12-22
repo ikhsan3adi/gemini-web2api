@@ -238,7 +238,7 @@ Ordered from the strongest/newest frontier models down to lightweight and legacy
 
 Models discovered from your account roster at startup (for example new Gemini variants not listed above) are registered automatically and appear in `/v1/models`; see [Dynamic Model Registration](#dynamic-model-registration).
 
-Gemini 4 models are routed through the web app's tier slots: Helium (formerly Hydrogen) maps to the everyday/fast slot, Neon to the Pro slot, and Carbon to the top-tier slot. On accounts without the required subscription the upstream may route a request to the next model available on that slot (for example the Carbon ticket resolves to Auto on non-Ultra accounts). Signed-in Neon and Carbon requests carry the anti-hang payload slot (`inner[49]`) so they no longer stall until the request timeout. The value defaults to `0` and retries once with `no_hang_slot_fallback` (`40`) when upstream rejects it with `BardErrorInfo 1061`. Because upstream only honors the slot on temporary-chat requests, Neon, Carbon, and `gemini-3.1-pro` requests are always sent as temporary chats and are not saved to Gemini history.
+Gemini 4 models are routed through the web app's tier slots: Helium (formerly Hydrogen) maps to the everyday/fast slot, Neon to the Pro slot, and Carbon to the top-tier slot. On accounts without the required subscription the upstream may route a request to the next model available on that slot (for example the Carbon ticket resolves to Auto on non-Ultra accounts). Signed-in Neon and Carbon requests carry the anti-hang payload slot (`inner[49]`) so they no longer stall until the request timeout. The value defaults to `40`, which personal accounts need (with `0` upstream silently answers with 3.5 Flash-Lite), and retries once with `no_hang_slot_fallback` (`0`, for Workspace accounts) when upstream rejects it with `BardErrorInfo 1061`. If a named model is still answered by Flash-Lite, the request fails and moves to the next account. Because upstream only honors the slot on temporary-chat requests, Neon, Carbon, and `gemini-3.1-pro` requests are always sent as temporary chats and are not saved to Gemini history.
 
 ### Thinking Depth
 
@@ -249,6 +249,8 @@ gemini-4-argon@think=0              # High (deepest reasoning, default for think
 gemini-4-argon@think=2              # Medium
 gemini-4-argon@think=4              # Low (default for standard models)
 ```
+
+`reasoning_effort` in `/v1/chat/completions` and `reasoning.effort` in `/v1/responses` set the same level: `low` and below is Low, `medium` is Medium, `high` and above is High. An `@think` suffix wins over both.
 
 ### Model Inspection Headers
 
@@ -422,8 +424,8 @@ Create `config.json` in the same directory:
   "impersonate": null,
   "log_requests": true,
   "temporary_chats": false,
-  "no_hang_slot": 0,
-  "no_hang_slot_fallback": 40,
+  "no_hang_slot": 40,
+  "no_hang_slot_fallback": 0,
   "session_enabled": true,
   "max_context_tokens": 1000000,
   "session_rollover_ratio": 0.85,

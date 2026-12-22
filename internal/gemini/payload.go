@@ -36,6 +36,28 @@ func BuildBody(prompt string, modelID, thinkMode int, fileRefs []string, extra m
 	return BuildBodyWithMeta(prompt, modelID, thinkMode, fileRefs, extra, cfg, SessionMeta{})
 }
 
+// Thinking levels as Gemini Web sends them. The level in the model header decides; the payload repeats it.
+const (
+	thinkingLow    = 1
+	thinkingHigh   = 2
+	thinkingMedium = 4
+)
+
+// thinkingLevel converts an @think value (0 high, 2 medium, 4 low) to the level Gemini Web expects.
+func thinkingLevel(thinkMode int, extra map[int]any) int {
+	if level, ok := extra[80].(int); ok {
+		return level
+	}
+	switch {
+	case thinkMode <= 1:
+		return thinkingHigh
+	case thinkMode <= 3:
+		return thinkingMedium
+	default:
+		return thinkingLow
+	}
+}
+
 // BuildBodyWithMeta constructs the form-encoded payload (`f.req`) with optional
 // conversation metadata (cid, rid, rcid) at index 2 to continue an existing Gemini thread.
 func BuildBodyWithMeta(prompt string, modelID, thinkMode int, fileRefs []string, extra map[int]any, cfg config.Config, meta SessionMeta) string {
@@ -67,6 +89,11 @@ func BuildBodyWithMeta(prompt string, modelID, thinkMode int, fileRefs []string,
 	inner[61] = []any{}
 	inner[68] = 1
 	inner[79] = modelID
+	level := thinkingLevel(thinkMode, extra)
+	inner[80] = level
+	if level != thinkingLow {
+		inner[96] = 1
+	}
 
 	for k, v := range extra {
 		if k >= 0 && k < len(inner) {

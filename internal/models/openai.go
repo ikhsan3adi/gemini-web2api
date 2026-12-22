@@ -6,6 +6,8 @@ type OpenAIChatRequest struct {
 	Tools      []OpenAITool    `json:"tools"`
 	ToolChoice any             `json:"tool_choice"`
 	Stream     bool            `json:"stream"`
+
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 type OpenAIMessage struct {

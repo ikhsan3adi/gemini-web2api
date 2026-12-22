@@ -341,11 +341,7 @@ func (c *Client) resolveModelHeader(opt ModelOptions, reqUUID string) (string, i
 	if capFld == 13 {
 		hdr = append(hdr, nil)
 	}
-	thinkingTail := 1
-	if opt.Extra != nil && opt.Extra[80] == 2 {
-		thinkingTail = 2
-	}
-	hdr = append(hdr, capVal, nil, nil, targetNum, thinkingTail, reqUUID)
+	hdr = append(hdr, capVal, nil, nil, targetNum, thinkingLevel(opt.ThinkMode, opt.Extra), reqUUID)
 
 	b, err := json.Marshal(hdr)
 	if err != nil {

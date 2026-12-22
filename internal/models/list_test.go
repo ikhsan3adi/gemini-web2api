@@ -46,3 +46,17 @@ func TestAliasesStillResolve(t *testing.T) {
 		}
 	}
 }
+
+func TestWithEffort(t *testing.T) {
+	for _, tt := range []struct{ name, effort, want string }{
+		{"gemini-4-neon", "xhigh", "gemini-4-neon@think=0"},
+		{"gemini-4-neon", "medium", "gemini-4-neon@think=2"},
+		{"gemini-4-neon", "low", "gemini-4-neon@think=4"},
+		{"gemini-4-neon", "", "gemini-4-neon"},
+		{"gemini-4-neon@think=0", "low", "gemini-4-neon@think=0"},
+	} {
+		if got := WithEffort(tt.name, tt.effort); got != tt.want {
+			t.Errorf("WithEffort(%q, %q) = %q, want %q", tt.name, tt.effort, got, tt.want)
+		}
+	}
+}
