@@ -57,8 +57,10 @@ func TestCheckServedModel(t *testing.T) {
 	if err := checkServedModel(neon, answered("3.5 Flash-Lite")); !errors.As(err, &ue) || ue.Kind != "downgrade" {
 		t.Errorf("Flash-Lite answering for Neon: %v, want a downgrade error", err)
 	}
-	if err := checkServedModel(ModelOptions{ModelName: "gemini-auto"}, answered("3.5 Flash-Lite")); err != nil {
-		t.Errorf("auto may pick Flash-Lite: %v", err)
+	for _, name := range []string{"gemini-auto", "gemini-3.5-flash-lite"} {
+		if err := checkServedModel(ModelOptions{ModelName: name, ModelHeader: "e6fa609c3fa255c0"}, answered("3.5 Flash-Lite")); err != nil {
+			t.Errorf("%s may be answered by Flash-Lite: %v", name, err)
+		}
 	}
 }
 

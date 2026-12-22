@@ -307,7 +307,7 @@ var reServedModel = regexp.MustCompile(`\\"[0-9a-f]{16}\\",null,null,\\"([^"\\]{
 // checkServedModel fails when upstream silently answers a request for a named model with Flash-Lite,
 // as it does once a limit is reached or a request looks wrong to it.
 func checkServedModel(opt ModelOptions, raw string) error {
-	if opt.ModelHeader == "" || opt.ModelName == "gemini-auto" {
+	if opt.ModelHeader == "" || opt.ModelName == "gemini-auto" || strings.Contains(opt.ModelName, "flash-lite") {
 		return nil
 	}
 	if m := reServedModel.FindStringSubmatch(raw); m != nil && strings.Contains(m[1], "Flash-Lite") {
@@ -378,6 +378,9 @@ func (c *Client) GenerateWithMetaContext(ctx context.Context, prompt string, opt
 	extra[59] = reqUUID
 
 	modelHdr, effectiveMode := c.resolveModelHeader(opt, reqUUID)
+	if modelHdr == "" { // signed out: no model was asked for by name
+		opt.ModelHeader = ""
+	}
 	noHang := applyNoHangSlot(cookieInfo.Cookie != "", effectiveMode)
 	primarySlot, fallbackSlot := c.preferredNoHangSlot()
 	activeSlot := primarySlot
@@ -515,6 +518,9 @@ func (c *Client) GenerateStreamWithMetaContext(ctx context.Context, prompt strin
 	extra[59] = reqUUID
 
 	modelHdr, effectiveMode := c.resolveModelHeader(opt, reqUUID)
+	if modelHdr == "" { // signed out: no model was asked for by name
+		opt.ModelHeader = ""
+	}
 	noHang := applyNoHangSlot(cookieInfo.Cookie != "", effectiveMode)
 	primarySlot, fallbackSlot := c.preferredNoHangSlot()
 	activeSlot := primarySlot

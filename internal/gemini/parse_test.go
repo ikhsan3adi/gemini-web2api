@@ -49,10 +49,12 @@ func TestIsBardError(t *testing.T) {
 		code string
 		ok   bool
 	}{
-		{raw: "something BardErrorInfo [1024] happened", code: "1024", ok: true},
 		// Serialized google.rpc.Status form used by the live 1061 response.
 		{raw: `["type.googleapis.com/assistant.boq.bard.application.BardErrorInfo",[1061,null,"Gemini isn't available for your account. (1061)"]]`, code: "1061", ok: true},
 		{raw: "no error here"},
+		// answers that write about the error, as they arrive
+		{raw: `[["wrb.fr",null,"[null,null,null,null,[[\"rc_1\",[\"Only BardErrorInfo [1061] changes the slot.\"]]]]"]]`},
+		{raw: `[["wrb.fr",null,"[null,null,null,null,[[\"rc_1\",[\"\\\"x.BardErrorInfo\\\",[1061,null]\"]]]]"]]`},
 	}
 
 	for _, tt := range tests {
