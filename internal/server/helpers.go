@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/accounts"
 	"github.com/ikhsan3adi/gemini-web2api/internal/format"
@@ -29,16 +30,32 @@ func (a *App) resolveModel(modelName string) (models.Resolved, error) {
 // dynamicModels returns the models discovered from the account roster that are
 // not already covered by the static registry. Static entries always win.
 func (a *App) dynamicModels() []models.DynamicModel {
+	return dynamicModelsFrom(a.discoveredModels())
+}
+
+// ListedModels returns the models shown to clients, each once.
+func (a *App) ListedModels() []models.Entry {
+	return models.List(rosterModelsFrom(a.discoveredModels()))
+}
+
+func (a *App) discoveredModels() []gemini.DiscoveredModel {
 	if a.Pool != nil {
-		return dynamicModelsFrom(a.Pool.DiscoveredModels())
+		return a.Pool.DiscoveredModels()
 	}
 	if a.Gem == nil {
 		return nil
 	}
-	return dynamicModelsFrom(a.Gem.DiscoveredModels())
+	return a.Gem.DiscoveredModels()
 }
 
 func dynamicModelsFrom(discovered []gemini.DiscoveredModel) []models.DynamicModel {
+	return slices.DeleteFunc(rosterModelsFrom(discovered), func(dm models.DynamicModel) bool {
+		_, static := models.MODELS[dm.Name]
+		return static
+	})
+}
+
+func rosterModelsFrom(discovered []gemini.DiscoveredModel) []models.DynamicModel {
 	out := make([]models.DynamicModel, 0, len(discovered))
 	seen := make(map[string]bool, len(discovered))
 	for _, dm := range discovered {
@@ -46,7 +63,7 @@ func dynamicModelsFrom(discovered []gemini.DiscoveredModel) []models.DynamicMode
 		if !ok {
 			continue
 		}
-		if _, exists := models.MODELS[name]; exists || seen[name] {
+		if seen[name] {
 			continue
 		}
 		seen[name] = true

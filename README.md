@@ -264,7 +264,7 @@ When authenticated with account cookies, the proxy dynamically queries Gemini's 
 
 #### Dynamic Model Registration
 
-Discovered models are also registered automatically as API model names derived from their upstream label: a roster entry displayed as `4 Hydrogen` becomes `gemini-4-hydrogen` (also callable as `4-hydrogen`), while newer descriptive rosters fall back to the category label, so `Helium` becomes `gemini-helium`. These names are listed by `/v1/models` and `/v1beta/models` and are usable in requests without code changes, so newly rolled-out variants work as soon as they appear in your account roster.
+Discovered models are also registered automatically as API model names derived from their upstream label: a roster entry displayed as `4 Hydrogen` becomes `gemini-4-hydrogen` (also callable as `4-hydrogen`), while newer descriptive rosters fall back to the category label, so `Helium` becomes `gemini-helium`. Once a roster is known, `/v1/models` and `/v1beta/models` list only the models it offers, each once; every name in the table above still works in requests. Discovered names are usable in requests without code changes, so newly rolled-out variants work as soon as they appear in your account roster.
 
 - Static entries (the table above) always take precedence over discovered entries with the same name.
 - If the upstream routing ticket for a static model rotates, the roster entry with the same display label is used for the routing header automatically.
@@ -338,7 +338,7 @@ Open `http://localhost:8081/admin`. Stored accounts are saved atomically to `acc
 
 When admin is enabled, these endpoints accept `Authorization: Bearer <admin_token>` or `X-Admin-Token: <admin_token>` (or loopback requests when `admin_token` is empty):
 
-- `GET /admin/api/pool`, `PUT /admin/api/pool` (`strategy`: `round_robin`, `least_used`, `failover`)
+- `GET /admin/api/pool`, `PUT /admin/api/pool` (`strategy`: `round_robin`, `least_used`, `failover`, `most_headroom`). `most_headroom` reads each account's five-hour and weekly limits from its usage page and picks the one with the most left.
 - `GET /admin/api/accounts`, `POST /admin/api/accounts`
 - `PUT|PATCH /admin/api/accounts/{id}`, `DELETE /admin/api/accounts/{id}`
 - `POST /admin/api/accounts/{id}/test`, `POST /admin/api/accounts/{id}/reset`
