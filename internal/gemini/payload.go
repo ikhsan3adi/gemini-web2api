@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/config"
@@ -36,6 +37,45 @@ func BuildBody(prompt string, modelID, thinkMode int, fileRefs []string, extra m
 	return BuildBodyWithMeta(prompt, modelID, thinkMode, fileRefs, extra, cfg, SessionMeta{})
 }
 
+// FormatFileRef attaches an upload filename to a Scotty file reference.
+func FormatFileRef(ref, filename string) string {
+	if filename == "" {
+		return ref
+	}
+	return ref + "\x00" + filename
+}
+
+// ParseFileRef splits an encoded file reference into its Scotty path and optional filename.
+func ParseFileRef(encoded string) (string, string) {
+	ref, name, ok := strings.Cut(encoded, "\x00")
+	if !ok {
+		return encoded, ""
+	}
+	return ref, name
+}
+
+// Thinking levels as Gemini Web sends them. The level in the model header decides; the payload repeats it.
+const (
+	thinkingLow    = 1
+	thinkingHigh   = 2
+	thinkingMedium = 4
+)
+
+// thinkingLevel converts an @think value (0 high, 2 medium, 4 low) to the level Gemini Web expects.
+func thinkingLevel(thinkMode int, extra map[int]any) int {
+	if level, ok := extra[80].(int); ok {
+		return level
+	}
+	switch {
+	case thinkMode <= 1:
+		return thinkingHigh
+	case thinkMode <= 3:
+		return thinkingMedium
+	default:
+		return thinkingLow
+	}
+}
+
 // BuildBodyWithMeta constructs the form-encoded payload (`f.req`) with optional
 // conversation metadata (cid, rid, rcid) at index 2 to continue an existing Gemini thread.
 func BuildBodyWithMeta(prompt string, modelID, thinkMode int, fileRefs []string, extra map[int]any, cfg config.Config, meta SessionMeta) string {
@@ -44,7 +84,11 @@ func BuildBodyWithMeta(prompt string, modelID, thinkMode int, fileRefs []string,
 	if len(fileRefs) > 0 {
 		refs := make([]any, len(fileRefs))
 		for i, ref := range fileRefs {
-			refs[i] = []any{nil, nil, ref}
+			r, name := ParseFileRef(ref)
+			if name == "" {
+				name = fmt.Sprintf("image_%d.png", i+1)
+			}
+			refs[i] = []any{[]any{r, 1}, name}
 		}
 		inner[0] = []any{prompt, 0, nil, refs, nil, nil, 0}
 	} else {
@@ -67,6 +111,11 @@ func BuildBodyWithMeta(prompt string, modelID, thinkMode int, fileRefs []string,
 	inner[61] = []any{}
 	inner[68] = 1
 	inner[79] = modelID
+	level := thinkingLevel(thinkMode, extra)
+	inner[80] = level
+	if level != thinkingLow {
+		inner[96] = 1
+	}
 
 	for k, v := range extra {
 		if k >= 0 && k < len(inner) {

@@ -56,3 +56,21 @@ func TestBuildURLWithBLOverride(t *testing.T) {
 		t.Errorf("BuildURL with override should use override, got %s", url2)
 	}
 }
+
+func TestBuildBodyIncludesStructuredFileRefs(t *testing.T) {
+	body := BuildBody("describe", 1, 4, []string{"/contrib_service/ttl_1d/abc123"}, nil, config.Default())
+	if !strings.Contains(body, "contrib_service") || !strings.Contains(body, "image_1.png") {
+		t.Errorf("expected structured file ref with filename in body, got %s", body)
+	}
+}
+
+func TestBuildBodyPreservesAudioFilename(t *testing.T) {
+	ref := FormatFileRef("/contrib_service/ttl_1d/aud123", "audio_1.mp3")
+	body := BuildBody("listen", 1, 4, []string{ref}, nil, config.Default())
+	if !strings.Contains(body, "contrib_service") || !strings.Contains(body, "audio_1.mp3") {
+		t.Errorf("expected audio_1.mp3 in body, got %s", body)
+	}
+	if strings.Contains(body, "image_1.png") {
+		t.Errorf("unexpected image_1.png fallback in body: %s", body)
+	}
+}

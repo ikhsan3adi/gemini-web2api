@@ -109,3 +109,21 @@ func TestDecodeBase64Raw(t *testing.T) {
 		t.Errorf("DecodeBase64Raw raw = %q, want %q", string(got), "test")
 	}
 }
+
+func TestDetectMediaMimeAndFilenames(t *testing.T) {
+	if got := DetectMediaMime([]byte("ID3\x04\x00\x00\x00\x00\x00\x00\x00\x00")); got != "audio/mpeg" {
+		t.Errorf("MP3 ID3 = %q, want audio/mpeg", got)
+	}
+	if got := DetectMediaMime([]byte("RIFF\x00\x00\x00\x00WAVE")); got != "audio/wav" {
+		t.Errorf("WAV = %q, want audio/wav", got)
+	}
+	if got := DetectMediaMime([]byte("OggS\x00\x02\x00\x00\x00\x00\x00\x00")); got != "audio/ogg" {
+		t.Errorf("OGG = %q, want audio/ogg", got)
+	}
+	if got := DefaultFilenameForMime("audio/mpeg", 1); got != "audio_1.mp3" {
+		t.Errorf("DefaultFilenameForMime(audio/mpeg) = %q, want audio_1.mp3", got)
+	}
+	if got := DefaultFilenameForMime("image/png", 1); got != "image_1.png" {
+		t.Errorf("DefaultFilenameForMime(image/png) = %q, want image_1.png", got)
+	}
+}

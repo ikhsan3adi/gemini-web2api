@@ -41,6 +41,12 @@ var (
 		regexp.MustCompile(`\bi(?: am|'m)? (?:unable|not able|cannot|can'?t) to (?:run|use|access|call|execute)\b[^.]{0,60}\btools?\b`),
 		regexp.MustCompile(`\bwithout (?:tool|file) access\b`),
 	}
+	// The model looked for the client's tools among its native ones. These name the model's own surroundings,
+	// so an answer that merely reports something as missing does not match.
+	reUndeclared = []*regexp.Regexp{
+		regexp.MustCompile(`\bnot\b.{0,40}\b(?:available|callable|exposed|bound|accessible|present|declared)\b.{0,40}\b(?:to me\b|here\b|in (?:my|this) (?:active |current |own |native )?(?:tool|function|environment|session|context|declaration))`),
+		regexp.MustCompile(`\bmy (?:active |current |native )?(?:tool|function) declarations\b`),
+	}
 	reTutorialPhrasing = []*regexp.Regexp{
 		regexp.MustCompile(`\byou can (?:use|make|apply|follow|add|update)\b`),
 		regexp.MustCompile(`\bhere (?:are|is) (?:the )?(?:changes|updates|code|steps)\b`),
@@ -52,6 +58,7 @@ var (
 
 const cannedLeadChars = 200
 const cannedMaxChars = 300
+const undeclaredLeadChars = 700
 
 // ClassifyCannedReply flags model replies that are transient failures or
 // refusals instead of a real answer.
@@ -68,6 +75,15 @@ func ClassifyCannedReply(text string) CannedKind {
 	}
 	for _, re := range reLeadFailure {
 		if re.MatchString(lead) {
+			return CannedRefusal
+		}
+	}
+	head := t
+	if len(head) > undeclaredLeadChars {
+		head = head[:undeclaredLeadChars]
+	}
+	for _, re := range reUndeclared {
+		if re.MatchString(head) {
 			return CannedRefusal
 		}
 	}

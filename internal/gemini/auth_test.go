@@ -96,6 +96,24 @@ func TestCookieCacheLoadPlainAndInvalidJSON(t *testing.T) {
 	if _, err := NewCookieCache(badPath).Load(); err == nil {
 		t.Fatal("expected error for malformed JSON array cookie file, got nil")
 	}
+
+	// Cookie: header prefix should be stripped cleanly.
+	prefixed, err := ParseCookieContent("Cookie: SAPISID=sap_hdr; __Secure-1PSID=psid_hdr")
+	if err != nil {
+		t.Fatalf("ParseCookieContent prefixed error: %v", err)
+	}
+	if prefixed.SAPISID != "sap_hdr" || prefixed.Cookie != "SAPISID=sap_hdr; __Secure-1PSID=psid_hdr" {
+		t.Errorf("unexpected prefixed CookieInfo: %+v", prefixed)
+	}
+
+	// Flat name -> value JSON object should parse into cookie pairs.
+	flat, err := ParseCookieContent(`{"SAPISID":"sap_flat","__Secure-1PSID":"psid_flat"}`)
+	if err != nil {
+		t.Fatalf("ParseCookieContent flat map error: %v", err)
+	}
+	if flat.SAPISID != "sap_flat" || !strings.Contains(flat.Cookie, "SAPISID=sap_flat") || !strings.Contains(flat.Cookie, "__Secure-1PSID=psid_flat") {
+		t.Errorf("unexpected flat map CookieInfo: %+v", flat)
+	}
 }
 
 func TestCookieCacheReloadsOnSameMtimeRewrite(t *testing.T) {

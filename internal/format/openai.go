@@ -5,8 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 
@@ -30,7 +30,7 @@ func DecodeDataURL(dataURL string) ([]byte, string, error) {
 	if m == nil {
 		return nil, "", fmt.Errorf("not a data URL")
 	}
-	mime := m[1]
+	mime := strings.ToLower(m[1])
 	if mime == "" {
 		mime = "image/png"
 	}
@@ -58,37 +58,37 @@ func DecodeDataURL(dataURL string) ([]byte, string, error) {
 
 // ImageFromURL returns an Image with URL set for remote passthrough.
 func ImageFromURL(rawURL string) Image {
-	// Try to extract MIME from URL extension
 	mime := "image/png"
-	if extIdx := strings.LastIndex(rawURL, "."); extIdx != -1 {
-		ext := strings.ToLower(rawURL[extIdx:])
-		// Strip query params
-		if qIdx := strings.Index(ext, "?"); qIdx != -1 {
-			ext = ext[:qIdx]
-		}
-		switch ext {
-		case ".jpg", ".jpeg":
-			mime = "image/jpeg"
-		case ".png":
-			mime = "image/png"
-		case ".gif":
-			mime = "image/gif"
-		case ".webp":
-			mime = "image/webp"
-		case ".bmp":
-			mime = "image/bmp"
-		case ".svg":
-			mime = "image/svg+xml"
+	if parsed, err := url.Parse(rawURL); err == nil {
+		if named := mimeForName(parsed.Path); named != "" {
+			mime = named
 		}
 	}
 	return Image{URL: rawURL, MIME: mime}
 }
 
+// mimeForName guesses a MIME type from a file name's extension; "" when unknown.
+func mimeForName(name string) string {
+	switch ext := strings.ToLower(path.Ext(name)); ext {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".bmp":
+		return "image/bmp"
+	case ".svg":
+		return "image/svg+xml"
+	default:
+		return audioMimeFromFormat(ext)
+	}
+}
+
 // imageFromURLString resolves a URL string (remote or data:) into an Image.
 func imageFromURLString(rawURL, mimeHint string) (Image, bool) {
-	if rawURL == "" {
-		return Image{}, false
-	}
 	if strings.HasPrefix(rawURL, "data:") {
 		data, mime, err := DecodeDataURL(rawURL)
 		if err != nil {
@@ -96,17 +96,28 @@ func imageFromURLString(rawURL, mimeHint string) (Image, bool) {
 		}
 		return Image{Data: data, MIME: mime}, true
 	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return Image{}, false
+	}
+	return remoteImage(rawURL, mimeHint), true
+}
+
+// remoteImage keeps a declared MIME type; without one the URL extension is only a guess.
+func remoteImage(rawURL, mimeHint string) Image {
 	img := ImageFromURL(rawURL)
 	if mimeHint != "" {
 		img.MIME = mimeHint
+	} else {
+		img.Guessed = true
 	}
-	return img, true
+	return img
 }
 
 func partMime(m map[string]any) string {
 	for _, k := range []string{"mime_type", "mime", "media_type"} {
 		if s, _ := m[k].(string); s != "" {
-			return s
+			return strings.ToLower(s)
 		}
 	}
 	return ""
@@ -177,9 +188,166 @@ func ImageFromPart(mapItem map[string]any) (Image, bool) {
 			}
 			return Image{Data: decoded, MIME: mime}, true
 		}
+	case "input_audio":
+		var dataStr, fmtStr, mimeStr, filename string
+		if obj, ok := mapItem["input_audio"].(map[string]any); ok {
+			dataStr, _ = obj["data"].(string)
+			fmtStr, _ = obj["format"].(string)
+			mimeStr = partMime(obj)
+			filename, _ = obj["filename"].(string)
+		}
+		if dataStr == "" {
+			dataStr, _ = mapItem["data"].(string)
+		}
+		if dataStr == "" {
+			dataStr, _ = mapItem["base64"].(string)
+		}
+		if fmtStr == "" {
+			fmtStr, _ = mapItem["format"].(string)
+		}
+		if mimeStr == "" {
+			mimeStr = partMime(mapItem)
+		}
+		if filename == "" {
+			filename, _ = mapItem["filename"].(string)
+		}
+		if dataStr == "" {
+			return Image{}, false
+		}
+		var data []byte
+		if strings.HasPrefix(dataStr, "data:") {
+			decoded, decMime, err := DecodeDataURL(dataStr)
+			if err != nil {
+				return Image{}, false
+			}
+			data = decoded
+			if mimeStr == "" && strings.HasPrefix(decMime, "audio/") {
+				mimeStr = decMime
+			}
+		} else {
+			decoded, err := multimodal.DecodeBase64Raw(dataStr)
+			if err != nil {
+				return Image{}, false
+			}
+			data = decoded
+		}
+		if mimeStr == "" {
+			mimeStr = audioMimeFromFormat(fmtStr)
+		}
+		if mimeStr == "" {
+			mimeStr = multimodal.DetectMediaMime(data)
+		}
+		// Uploading it as anything else would have the model answer about audio it never got.
+		if !strings.HasPrefix(mimeStr, "audio/") {
+			return Image{}, false
+		}
+		return Image{Data: data, MIME: mimeStr, Filename: filename}, true
+	case "file", "input_file":
+		var src map[string]any
+		if obj, ok := mapItem["file"].(map[string]any); ok {
+			src = obj
+		} else {
+			src = mapItem
+		}
+		filename, _ := src["filename"].(string)
+		if filename == "" {
+			filename, _ = mapItem["filename"].(string)
+		}
+		mimeStr := partMime(src)
+		if mimeStr == "" {
+			mimeStr = partMime(mapItem)
+		}
+		var dataStr string
+		isURL := false
+		for _, source := range []map[string]any{src, mapItem} {
+			for _, k := range []string{"file_data", "data", "base64", "url", "file_url"} {
+				if s, _ := source[k].(string); s != "" && dataStr == "" {
+					dataStr = s
+					isURL = k == "url" || k == "file_url"
+				}
+			}
+		}
+		if dataStr == "" {
+			return Image{}, false
+		}
+		lower := strings.ToLower(dataStr)
+		if isURL || strings.HasPrefix(dataStr, "data:") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			img, ok := imageFromURLString(dataStr, mimeStr)
+			if !ok {
+				return Image{}, false
+			}
+			img.Filename = filename
+			if mimeStr != "" {
+				img.MIME = mimeStr
+			} else if named := mimeForName(filename); named != "" && img.URL != "" {
+				img.MIME = named
+			}
+			return img, true
+		}
+		decoded, err := multimodal.DecodeBase64Raw(dataStr)
+		if err != nil {
+			return Image{}, false
+		}
+		if mimeStr == "" {
+			mimeStr = multimodal.DetectMediaMime(decoded)
+		}
+		return Image{Data: decoded, MIME: mimeStr, Filename: filename}, true
 	}
 
 	return Image{}, false
+}
+
+// fetchRemote downloads a remote attachment so that the prompt names what it turned out to be.
+func fetchRemote(img *Image, fetch func(string) ([]byte, string, error)) error {
+	data, served, err := fetch(img.URL)
+	if err != nil {
+		return err
+	}
+	img.Data = data
+	if served != "" && img.Guessed {
+		img.MIME = served
+	}
+	if img.MIME == "image/png" {
+		img.MIME = multimodal.DetectMediaMime(data)
+	}
+	return nil
+}
+
+// isAttachmentPart reports whether a content part type carries a file. One that
+// cannot be used must fail the request: without it the model answers about
+// something it never got.
+func isAttachmentPart(partType string) bool {
+	switch partType {
+	case "image_url", "input_image", "image", "input_audio", "audio_url", "audio",
+		"file", "input_file", "document", "video_url", "input_video", "video":
+		return true
+	}
+	return false
+}
+
+func badAttachment(index int, partType string) error {
+	return fmt.Errorf("%w: attachment %d (%s) is broken or unsupported", multimodal.ErrBadAttachment, index, partType)
+}
+
+func audioMimeFromFormat(format string) string {
+	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), ".")) {
+	case "mp3", "mpeg":
+		return "audio/mpeg"
+	case "wav", "wave":
+		return "audio/wav"
+	case "ogg", "opus":
+		return "audio/ogg"
+	case "flac":
+		return "audio/flac"
+	case "aac":
+		return "audio/aac"
+	case "m4a", "mp4":
+		return "audio/mp4"
+	case "webm":
+		return "audio/webm"
+	default:
+		return ""
+	}
 }
 
 // BuildToolChoiceInstruction returns a prompt suffix based on the tool_choice parameter.
@@ -204,6 +372,7 @@ func BuildToolChoiceInstruction(toolChoice any) string {
 func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 	var parts []string
 	var images []Image
+	reminder := ""
 
 	strChoice, isStr := req.ToolChoice.(string)
 	if (!isStr || strChoice != "none") && len(req.Tools) > 0 {
@@ -228,18 +397,9 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 
 		if len(toolDefs) > 0 {
 			constraint := BuildToolChoiceInstruction(req.ToolChoice)
-			defsJSON, _ := json.Marshal(toolDefs)
-			// Tool slimming: if tool definitions exceed 30KB, re-marshal with name+description only.
-			if len(defsJSON) > 30000 {
-				log.Printf("Tool defs too large (%d bytes), slimming to name+description only", len(defsJSON))
-				slimmed := make([]models.OpenAIFunction, len(toolDefs))
-				for i, fn := range toolDefs {
-					slimmed[i] = models.OpenAIFunction{
-						Name:        fn.Name,
-						Description: fn.Description,
-					}
-				}
-				defsJSON, _ = json.Marshal(slimmed)
+			specs := make([]toolSpec, len(toolDefs))
+			for i, fn := range toolDefs {
+				specs[i] = toolSpec{Name: fn.Name, Description: fn.Description, Parameters: fn.Parameters}
 			}
 			parts = append(parts, fmt.Sprintf(
 				"# Tool Use\n\n"+
@@ -251,9 +411,10 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 					"You may emit multiple tool_call blocks, one per tool. "+
 					"When calling tools, output ONLY the tool_call block(s) and never invent tool results.\n\n"+
 					"Available tools:\n%s%s",
-				string(defsJSON),
+				marshalToolSpecs(specs),
 				constraint,
 			))
+			reminder = ToolReminder
 		}
 	}
 
@@ -275,9 +436,18 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 						if t, ok := mapItem["text"].(string); ok {
 							textParts = append(textParts, t)
 						}
-					} else if img, ok := ImageFromPart(mapItem); ok {
+					} else if isAttachmentPart(iType) {
+						img, ok := ImageFromPart(mapItem)
+						if !ok || (img.URL == "" && len(img.Data) == 0) {
+							return "", nil, badAttachment(len(images)+1, iType)
+						}
+						if img.URL != "" && req.Fetch != nil {
+							if err := fetchRemote(&img, req.Fetch); err != nil {
+								return "", nil, fmt.Errorf("attachment %d: %w", len(images)+1, err)
+							}
+						}
 						images = append(images, img)
-						textParts = append(textParts, "[Image attached]")
+						textParts = append(textParts, mediaPlaceholder(img.MIME))
 					}
 				} else if s, ok := item.(string); ok && s != "" {
 					textParts = append(textParts, s)
@@ -319,6 +489,9 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 		}
 	}
 
+	if reminder != "" {
+		parts = append(parts, reminder)
+	}
 	return strings.Join(parts, "\n\n"), images, nil
 }
 

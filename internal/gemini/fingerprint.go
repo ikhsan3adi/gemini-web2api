@@ -51,11 +51,11 @@ func resolveProfile(name string) profiles.ClientProfile {
 	}
 }
 
-func getTLSClient(profileName string, timeoutSec int) (*tlsClientAdapter, error) {
+func getTLSClient(profileName, proxyURL string, timeoutSec int) (*tlsClientAdapter, error) {
 	clientMapMu.Lock()
 	defer clientMapMu.Unlock()
 
-	cacheKey := fmt.Sprintf("%s:%d", profileName, timeoutSec)
+	cacheKey := fmt.Sprintf("%s:%s:%d", profileName, proxyURL, timeoutSec)
 	if adapter, ok := clientMap[cacheKey]; ok {
 		return adapter, nil
 	}
@@ -64,6 +64,9 @@ func getTLSClient(profileName string, timeoutSec int) (*tlsClientAdapter, error)
 		http_client.WithClientProfile(resolveProfile(profileName)),
 		http_client.WithTimeoutSeconds(timeoutSec),
 		http_client.WithNotFollowRedirects(),
+	}
+	if proxyURL != "" {
+		options = append(options, http_client.WithProxyUrl(proxyURL))
 	}
 
 	client, err := http_client.NewHttpClient(http_client.NewNoopLogger(), options...)

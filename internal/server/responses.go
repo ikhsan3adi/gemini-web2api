@@ -30,7 +30,9 @@ func (a *App) handleResponses(w http.ResponseWriter, r *http.Request) {
 		modelStr = a.Cfg.DefaultModel
 	}
 
-	resolved, err := a.resolveModel(modelStr)
+	reasoning, _ := req["reasoning"].(map[string]any)
+	effort, _ := reasoning["effort"].(string)
+	resolved, err := a.resolveModel(models.WithEffort(modelStr, effort))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
 		return
@@ -103,14 +105,18 @@ func (a *App) handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prompt, _, err := format.MessagesToPrompt(chatReq)
-	if err != nil || strings.TrimSpace(prompt) == "" {
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
+		return
+	}
+	if strings.TrimSpace(prompt) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "empty input"}})
 		return
 	}
 
 	text, plan, err := a.generateWithSession(w, r, resolved, chatReq)
 	if err != nil {
-		if isSessionValidationError(err) {
+		if isClientError(err) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
 		} else {
 			writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})

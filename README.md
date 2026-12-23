@@ -1,9 +1,5 @@
 # gemini-web2api
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Sophomoresty/gemini-web2api/main/logo.png" width="200" alt="gemini-web2api logo">
-</p>
-
 [English](README.md) | [中文文档](README.zh-CN.md)
 
 [![CI](https://github.com/ikhsan3adi/gemini-web2api/actions/workflows/ci.yml/badge.svg)](https://github.com/ikhsan3adi/gemini-web2api/actions/workflows/ci.yml)
@@ -18,6 +14,7 @@ This is a complete Go rewrite of the original [Python gemini-web2api](https://gi
 - **OpenAI Compatible**: Drop-in replacement for `/v1/chat/completions`, `/v1/models`, and `/v1/responses` (Codex CLI).
 - **Anthropic Compatible**: `/v1/messages` and `/v1/messages/count_tokens` with SSE streaming for Claude Code 🔥.
 - **Browser Cookie Import**: Cookie-Editor style `cookie.json` is detected automatically when `cookie_file` is unset.
+- **Multi-Account Pool & Easy Management**: Manage multiple Gemini accounts with per-account proxies, automatic failover/cooldown, a built-in `/admin` Web UI, REST Admin API, and `accounts` CLI subcommands.
 - **Stateful Sessions**: Optional continuation of Gemini Web threads with context compression and rollover for long runs.
 - **Multimodal (Vision)**: Fully supports sending images (`image_url` / base64) to Gemini using Scotty Resumable Upload protocol natively with built-in image compression.
 - **TLS Impersonation**: Built-in support to bypass Cloudflare/WAF by mimicking Chrome/Edge TLS fingerprints using `tls-client`.
@@ -237,7 +234,7 @@ Ordered from the strongest/newest frontier models down to lightweight and legacy
 
 Models discovered from your account roster at startup (for example new Gemini variants not listed above) are registered automatically and appear in `/v1/models`; see [Dynamic Model Registration](#dynamic-model-registration).
 
-Gemini 4 models are routed through the web app's tier slots: Helium (formerly Hydrogen) maps to the everyday/fast slot, Neon to the Pro slot, and Carbon to the top-tier slot. On accounts without the required subscription the upstream may route a request to the next model available on that slot (for example the Carbon ticket resolves to Auto on non-Ultra accounts). Signed-in Neon and Carbon requests carry the anti-hang payload slot (`inner[49]`) so they no longer stall until the request timeout. The value defaults to `0` and retries once with `no_hang_slot_fallback` (`40`) when upstream rejects it with `BardErrorInfo 1061`. Because upstream only honors the slot on temporary-chat requests, Neon, Carbon, and `gemini-3.1-pro` requests are always sent as temporary chats and are not saved to Gemini history.
+Gemini 4 models are routed through the web app's tier slots: Helium (formerly Hydrogen) maps to the everyday/fast slot, Neon to the Pro slot, and Carbon to the top-tier slot. On accounts without the required subscription the upstream may route a request to the next model available on that slot (for example the Carbon ticket resolves to Auto on non-Ultra accounts). Signed-in Neon and Carbon requests carry the anti-hang payload slot (`inner[49]`) so they no longer stall until the request timeout. The value defaults to `40`, which personal accounts need (with `0` upstream silently answers with 3.5 Flash-Lite), and retries once with `no_hang_slot_fallback` (`0`, for Workspace accounts) when upstream rejects it with `BardErrorInfo 1061`. If a named model is still answered by Flash-Lite, the request fails and moves to the next account. Because upstream only honors the slot on temporary-chat requests, Neon, Carbon, and `gemini-3.1-pro` requests are always sent as temporary chats and are not saved to Gemini history.
 
 ### Thinking Depth
 
@@ -249,13 +246,15 @@ gemini-4-argon@think=2              # Medium
 gemini-4-argon@think=4              # Low (default for standard models)
 ```
 
+`reasoning_effort` in `/v1/chat/completions` and `reasoning.effort` in `/v1/responses` set the same level: `low` and below is Low, `medium` is Medium, `high` and above is High. An `@think` suffix wins over both.
+
 ### Model Inspection Headers
 
 Every API response (both JSON and streaming SSE) includes HTTP response headers indicating actual model routing:
 - `X-Resolved-Model`: The backend model identifier actually routed to (e.g. `gemini-4-neon`).
 - `X-Model-Fallback: true`: Included whenever an unmapped model was requested and fell back to the default model.
 
-## Advanced Features (Go Exclusive)
+## Advanced Features
 
 ### 1. Dynamic Model Discovery & Upstream Routing Headers
 
@@ -263,7 +262,7 @@ When authenticated with account cookies, the proxy dynamically queries Gemini's 
 
 #### Dynamic Model Registration
 
-Discovered models are also registered automatically as API model names derived from their upstream label: a roster entry displayed as `4 Hydrogen` becomes `gemini-4-hydrogen` (also callable as `4-hydrogen`), while newer descriptive rosters fall back to the category label, so `Helium` becomes `gemini-helium`. These names are listed by `/v1/models` and `/v1beta/models` and are usable in requests without code changes, so newly rolled-out variants work as soon as they appear in your account roster.
+Discovered models are also registered automatically as API model names derived from their upstream label: a roster entry displayed as `4 Hydrogen` becomes `gemini-4-hydrogen` (also callable as `4-hydrogen`), while newer descriptive rosters fall back to the category label, so `Helium` becomes `gemini-helium`. Once a roster is known, `/v1/models` and `/v1beta/models` list only the models it offers, each once; every name in the table above still works in requests. Discovered names are usable in requests without code changes, so newly rolled-out variants work as soon as they appear in your account roster.
 
 - Static entries (the table above) always take precedence over discovered entries with the same name.
 - If the upstream routing ticket for a static model rotates, the roster entry with the same display label is used for the routing header automatically.
@@ -296,7 +295,56 @@ With cookies and `session_enabled: true`, the proxy keeps Gemini Web thread stat
 - Automatic matching needs a caller credential (`Authorization`, `x-api-key`, `x-goog-api-key`, or `?key=`), and the key is scoped to that credential so separate callers never share a thread. Requests without a credential stay stateless.
 - Tune behavior with `max_context_tokens`, `keep_recent_messages`, `session_rollover_ratio`, `compress_threshold_ratio`, `session_ttl_sec`, and `max_sessions`.
 
-## Optional: Cookie for Pro / Ultra Models
+### 5. Multi-Account Pool & Easy Account Management
+
+Run a pool of multiple Gemini accounts with per-account `auth_user` and `proxy` settings, automatic failover with exponential cooldown on upstream errors (`429`, `302`, `401/403`, `5xx`) and rejections (`BardErrorInfo`), and session affinity (stateful conversations stay pinned to their account and roll over cleanly if that account is disabled or cooled down).
+
+Existing single-account `cookie.json` and anonymous setups continue to work unchanged.
+
+#### Web Admin UI (`/admin`)
+
+Enable the embedded single-binary Admin UI to add, drag-and-drop import, test, enable/disable, or rotate cookies without restarting the server:
+
+```bash
+# Localhost-only (127.0.0.1 / ::1)
+./gemini-web2api --admin
+
+# Remote access protected by a token (also accepts GEMINI_WEB2API_ADMIN_TOKEN)
+./gemini-web2api --admin-token "your-secret-admin-token"
+```
+
+Open `http://localhost:8081/admin`. Stored accounts are saved atomically to `accounts.json` (`0600` permissions) and raw cookie values are never returned by read endpoints.
+
+Loopback-only mode reads `r.RemoteAddr`, so it cannot see the real client when a reverse proxy forwards to the same host: every request then looks local and the admin API answers without a token. Set `admin_token` (or `GEMINI_WEB2API_ADMIN_TOKEN`) whenever a proxy sits in front of the service.
+
+#### CLI Subcommands
+
+```bash
+# Add an account from a Cookie-Editor export or raw Cookie header
+./gemini-web2api accounts add --label main-pro --cookie-file ./cookie.json --auth-user 0
+
+# Import a folder of *.json cookie files at once (labels derived from filenames)
+./gemini-web2api accounts import ./cookies/
+
+# List, test, toggle, or remove accounts
+./gemini-web2api accounts list
+./gemini-web2api accounts test
+./gemini-web2api accounts disable main-pro
+./gemini-web2api accounts enable main-pro
+./gemini-web2api accounts remove main-pro
+```
+
+#### Admin REST API
+
+When admin is enabled, these endpoints accept `Authorization: Bearer <admin_token>` or `X-Admin-Token: <admin_token>` (or loopback requests when `admin_token` is empty):
+
+- `GET /admin/api/pool`, `PUT /admin/api/pool` (`strategy`: `round_robin`, `least_used`, `failover`, `most_headroom`). `most_headroom` reads each account's five-hour and weekly limits from its usage page and picks the one with the most left.
+- `GET /admin/api/accounts`, `POST /admin/api/accounts`
+- `PUT|PATCH /admin/api/accounts/{id}`, `DELETE /admin/api/accounts/{id}`
+- `POST /admin/api/accounts/{id}/test`, `POST /admin/api/accounts/{id}/reset`
+- `POST /admin/api/cookies/sync` — upsert an account by `label` (`{"label":"...","cookie":"...","auth_user":"0"}`) for automated browser cookie refresh scripts.
+
+## Cookie for Pro / Ultra Models
 
 Anonymous access covers the free-tier slots (`gemini-helium` and legacy Flash/Lite), which currently resolve to Gemini Helium. `gemini-4-argon` requires **Google AI Pro**, `gemini-4-neon` requires **Pro / Ultra**, and `gemini-4-carbon` requires **Ultra**. Without an entitled cookie, requests still succeed but each tier slot resolves to the best model available on the account.
 
@@ -374,8 +422,8 @@ Create `config.json` in the same directory:
   "impersonate": null,
   "log_requests": true,
   "temporary_chats": false,
-  "no_hang_slot": 0,
-  "no_hang_slot_fallback": 40,
+  "no_hang_slot": 40,
+  "no_hang_slot_fallback": 0,
   "session_enabled": true,
   "max_context_tokens": 1000000,
   "session_rollover_ratio": 0.85,

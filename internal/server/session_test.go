@@ -29,6 +29,7 @@ type sessionMockRequester struct {
 	mu            sync.Mutex
 	calls         []recordedCall
 	failNextWith  int
+	rejectCode    int // answer every call with this BardErrorInfo code
 	nextCIDPrefix string
 	turnCounter   int
 	delay         time.Duration
@@ -94,7 +95,17 @@ func (m *sessionMockRequester) Do(req *http.Request) (*http.Response, error) {
 			Header:     make(http.Header),
 		}, nil
 	}
-
+	if m.rejectCode != 0 {
+		code := m.rejectCode
+		m.mu.Unlock()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body: io.NopCloser(strings.NewReader(")]}'\n\n121\n" +
+				`[["wrb.fr",null,null,null,null,[8,null,[["type.googleapis.com/assistant.boq.bard.application.BardErrorInfo",[` +
+				strconv.Itoa(code) + `]]]]]]` + "\n")),
+			Header: make(http.Header),
+		}, nil
+	}
 	m.turnCounter++
 	turnNum := m.turnCounter
 	prefix := m.nextCIDPrefix

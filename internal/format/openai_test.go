@@ -590,3 +590,91 @@ func TestResponsesInputTopLevelFunctionCalls(t *testing.T) {
 		t.Errorf("prompt missing call history: %q", prompt)
 	}
 }
+
+func TestImageFromPartInputAudio(t *testing.T) {
+	part := map[string]any{
+		"type": "input_audio",
+		"input_audio": map[string]any{
+			"data":   "SUQzAwAAAA==",
+			"format": "mp3",
+		},
+	}
+	img, ok := ImageFromPart(part)
+	if !ok {
+		t.Fatal("ImageFromPart should accept input_audio")
+	}
+	if img.MIME != "audio/mpeg" {
+		t.Errorf("MIME = %q, want audio/mpeg", img.MIME)
+	}
+	if len(img.Data) == 0 {
+		t.Error("expected decoded audio bytes")
+	}
+}
+
+func TestImageFromPartFileAudio(t *testing.T) {
+	part := map[string]any{
+		"type": "file",
+		"file": map[string]any{
+			"file_data": "data:audio/wav;base64,UklGRg==",
+			"filename":  "clip.wav",
+		},
+	}
+	img, ok := ImageFromPart(part)
+	if !ok {
+		t.Fatal("ImageFromPart should accept file part with audio data URL")
+	}
+	if img.MIME != "audio/wav" {
+		t.Errorf("MIME = %q, want audio/wav", img.MIME)
+	}
+	if len(img.Data) == 0 {
+		t.Error("expected decoded audio bytes")
+	}
+}
+
+func TestMessagesToPromptAudioMarker(t *testing.T) {
+	req := models.OpenAIChatRequest{
+		Messages: []models.OpenAIMessage{
+			{
+				Role: "user",
+				Content: []any{
+					map[string]any{"type": "text", "text": "Listen:"},
+					map[string]any{"type": "image_url", "image_url": map[string]any{"url": "data:audio/mpeg;base64,SUQzAwAAAA=="}},
+				},
+			},
+		},
+	}
+	prompt, imgs, err := MessagesToPrompt(req)
+	if err != nil {
+		t.Fatalf("MessagesToPrompt error: %v", err)
+	}
+	if len(imgs) != 1 || imgs[0].MIME != "audio/mpeg" {
+		t.Fatalf("unexpected media slice: %+v", imgs)
+	}
+	if !strings.Contains(prompt, "[Audio attached]") {
+		t.Errorf("expected [Audio attached] in prompt, got %q", prompt)
+	}
+}
+
+func TestGoogleContentsToPromptAudio(t *testing.T) {
+	req := models.GoogleGenerateRequest{
+		Contents: []models.GoogleContent{
+			{
+				Role: "user",
+				Parts: []models.GooglePart{
+					{Text: "Judge this clip"},
+					{InlineData: &models.GoogleInlineData{MIMEType: "audio/wav", Data: "UklGRg=="}},
+				},
+			},
+		},
+	}
+	prompt, imgs, err := GoogleContentsToPrompt(req)
+	if err != nil {
+		t.Fatalf("GoogleContentsToPrompt error: %v", err)
+	}
+	if len(imgs) != 1 || imgs[0].MIME != "audio/wav" {
+		t.Fatalf("unexpected media slice: %+v", imgs)
+	}
+	if !strings.Contains(prompt, "[Audio attached]") {
+		t.Errorf("expected [Audio attached] in prompt, got %q", prompt)
+	}
+}

@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,6 +38,20 @@ func (c *Client) DiscoveredModels() []DiscoveredModel {
 	res := make([]DiscoveredModel, len(c.discovered))
 	copy(res, c.discovered)
 	return res
+}
+
+// ResetDiscovery clears cached discovered models and cooldown so the next
+// request or probe rediscovers models for updated credentials.
+func (c *Client) ResetDiscovery() {
+	c.discMu.Lock()
+	c.lastDiscFail = time.Time{}
+	c.discMu.Unlock()
+
+	c.modelsMu.Lock()
+	c.discovered = nil
+	c.accountCap = 0
+	c.accountCapFld = 0
+	c.modelsMu.Unlock()
 }
 
 // EnsureModelsDiscovered performs dynamic model discovery if cookies are configured.
@@ -76,6 +91,12 @@ func (c *Client) EnsureModelsDiscovered() {
 
 // DiscoverModels queries Gemini's GetUserStatus RPC (otAQ7b) to discover account models dynamically.
 func (c *Client) DiscoverModels() ([]DiscoveredModel, error) {
+	return c.DiscoverModelsContext(context.Background())
+}
+
+// DiscoverModelsContext is DiscoverModels bounded by the caller's context, so a hung
+// upstream request ends with the caller instead of the client timeout.
+func (c *Client) DiscoverModelsContext(ctx context.Context) ([]DiscoveredModel, error) {
 	if c.Cookies == nil {
 		return nil, nil
 	}
@@ -116,7 +137,7 @@ func (c *Client) DiscoverModels() ([]DiscoveredModel, error) {
 		form.Set("at", xsrf)
 	}
 
-	req, err := http.NewRequest("POST", endpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}
@@ -327,11 +348,7 @@ func (c *Client) resolveModelHeader(opt ModelOptions, reqUUID string) (string, i
 	if capFld == 13 {
 		hdr = append(hdr, nil)
 	}
-	thinkingTail := 1
-	if opt.Extra != nil && opt.Extra[80] == 2 {
-		thinkingTail = 2
-	}
-	hdr = append(hdr, capVal, nil, nil, targetNum, thinkingTail, reqUUID)
+	hdr = append(hdr, capVal, nil, nil, targetNum, thinkingLevel(opt.ThinkMode, opt.Extra), reqUUID)
 
 	b, err := json.Marshal(hdr)
 	if err != nil {

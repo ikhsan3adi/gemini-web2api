@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/ikhsan3adi/gemini-web2api/internal/accounts"
 	"github.com/ikhsan3adi/gemini-web2api/internal/config"
 	"github.com/ikhsan3adi/gemini-web2api/internal/gemini"
 	"github.com/ikhsan3adi/gemini-web2api/internal/multimodal"
@@ -13,6 +14,7 @@ import (
 
 type App struct {
 	Cfg        config.Config
+	Pool       *accounts.Pool
 	Gem        *gemini.Client
 	Tokens     *multimodal.TokenCache
 	Sessions   *SessionManager
@@ -37,20 +39,25 @@ func createHTTPClient(cfg config.Config) *http.Client {
 }
 
 func New(cfg config.Config, version string) *App {
-	gemClient := gemini.NewClient(cfg)
-
 	logFn := func(format string, args ...any) {
 		if cfg.LogRequests {
 			log.Printf(format, args...)
 		}
 	}
 
+	pool, err := accounts.NewPool(cfg, cfg.AccountsFile, logFn)
+	if err != nil {
+		log.Printf("Warning: failed to load accounts store %s: %v", cfg.AccountsFile, err)
+		pool, _ = accounts.NewPool(cfg, "", logFn)
+	}
+
 	httpClient := createHTTPClient(cfg)
 
 	app := &App{
 		Cfg:        cfg,
-		Gem:        gemClient,
-		Tokens:     multimodal.NewTokenCache(cfg, gemClient.Cookies, httpClient),
+		Pool:       pool,
+		Gem:        pool.PrimaryClient(),
+		Tokens:     pool.PrimaryTokens(),
 		Sessions:   NewSessionManager(cfg),
 		HTTPClient: httpClient,
 		Logf:       logFn,
@@ -58,6 +65,10 @@ func New(cfg config.Config, version string) *App {
 	}
 
 	return app
+}
+
+func (a *App) adminActive() bool {
+	return a.Cfg.AdminEnabled || a.Cfg.AdminToken != ""
 }
 
 func (a *App) Handler() http.Handler {
@@ -72,6 +83,10 @@ func (a *App) Handler() http.Handler {
 
 	mux.HandleFunc("GET /v1beta/models", a.handleGoogleModels)
 	mux.HandleFunc("POST /v1beta/models/{target}", a.handleGoogleGenerate)
+
+	if a.adminActive() {
+		a.registerAdminRoutes(mux)
+	}
 
 	handler := a.withAuthAndLogging(mux)
 	handler = a.withCORS(handler)

@@ -3,6 +3,7 @@ package models
 import (
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -16,6 +17,9 @@ type Model struct {
 	Desc   string      `json:"desc"`
 	Header string      `json:"header,omitempty"`
 	Extra  map[int]any `json:"extra,omitempty"`
+
+	// AliasOf names the model this entry duplicates. Aliases are accepted in requests but not listed.
+	AliasOf string `json:"alias_of,omitempty"`
 }
 
 // DynamicModel represents an upstream model discovered at runtime from the
@@ -36,16 +40,18 @@ var MODELS = map[string]Model{
 		Desc:   "Frontier model for complex tasks (Gemini 4 Argon, requires Google AI Pro cookie)",
 	},
 	"argon": {
-		Mode:   8,
-		Think:  4,
-		Header: "95a4c0abcba24364",
-		Desc:   "Alias for gemini-4-argon",
+		Mode:    8,
+		Think:   4,
+		Header:  "95a4c0abcba24364",
+		Desc:    "Alias for gemini-4-argon",
+		AliasOf: "gemini-4-argon",
 	},
 	"gemini-4": {
-		Mode:   8,
-		Think:  4,
-		Header: "95a4c0abcba24364",
-		Desc:   "Alias for gemini-4-argon",
+		Mode:    8,
+		Think:   4,
+		Header:  "95a4c0abcba24364",
+		Desc:    "Alias for gemini-4-argon",
+		AliasOf: "gemini-4-argon",
 	},
 	"gemini-helium": {
 		Mode:   1,
@@ -54,22 +60,25 @@ var MODELS = map[string]Model{
 		Desc:   "Everyday help and agentic workflows (Gemini Helium, formerly 4 Hydrogen)",
 	},
 	"helium": {
-		Mode:   1,
-		Think:  4,
-		Header: "56fdd199312815e2",
-		Desc:   "Alias for gemini-helium",
+		Mode:    1,
+		Think:   4,
+		Header:  "56fdd199312815e2",
+		Desc:    "Alias for gemini-helium",
+		AliasOf: "gemini-helium",
 	},
 	"gemini-4-hydrogen": {
-		Mode:   1,
-		Think:  4,
-		Header: "56fdd199312815e2",
-		Desc:   "Alias for gemini-helium (upstream renamed Hydrogen to Helium)",
+		Mode:    1,
+		Think:   4,
+		Header:  "56fdd199312815e2",
+		Desc:    "Alias for gemini-helium (upstream renamed Hydrogen to Helium)",
+		AliasOf: "gemini-helium",
 	},
 	"hydrogen": {
-		Mode:   1,
-		Think:  4,
-		Header: "56fdd199312815e2",
-		Desc:   "Alias for gemini-helium",
+		Mode:    1,
+		Think:   4,
+		Header:  "56fdd199312815e2",
+		Desc:    "Alias for gemini-helium",
+		AliasOf: "gemini-helium",
 	},
 	"gemini-4-carbon": {
 		Mode:   8,
@@ -78,16 +87,18 @@ var MODELS = map[string]Model{
 		Desc:   "Long-horizon agentic reasoning (Gemini 4 Carbon, Ultra accounts)",
 	},
 	"carbon": {
-		Mode:   8,
-		Think:  4,
-		Header: "f44d2958d1f0189a",
-		Desc:   "Alias for gemini-4-carbon",
+		Mode:    8,
+		Think:   4,
+		Header:  "f44d2958d1f0189a",
+		Desc:    "Alias for gemini-4-carbon",
+		AliasOf: "gemini-4-carbon",
 	},
 	"gemini-carbon": {
-		Mode:   8,
-		Think:  4,
-		Header: "f44d2958d1f0189a",
-		Desc:   "Alias for gemini-4-carbon",
+		Mode:    8,
+		Think:   4,
+		Header:  "f44d2958d1f0189a",
+		Desc:    "Alias for gemini-4-carbon",
+		AliasOf: "gemini-4-carbon",
 	},
 	"gemini-4-neon": {
 		Mode:   3,
@@ -96,40 +107,46 @@ var MODELS = map[string]Model{
 		Desc:   "Deeper analysis and coding (Gemini 4 Neon, Pro/Ultra accounts)",
 	},
 	"neon": {
-		Mode:   3,
-		Think:  4,
-		Header: "e6fa609c3fa255c0",
-		Desc:   "Alias for gemini-4-neon",
+		Mode:    3,
+		Think:   4,
+		Header:  "e6fa609c3fa255c0",
+		Desc:    "Alias for gemini-4-neon",
+		AliasOf: "gemini-4-neon",
 	},
 	"gemini-neon": {
-		Mode:   3,
-		Think:  4,
-		Header: "e6fa609c3fa255c0",
-		Desc:   "Alias for gemini-4-neon",
+		Mode:    3,
+		Think:   4,
+		Header:  "e6fa609c3fa255c0",
+		Desc:    "Alias for gemini-4-neon",
+		AliasOf: "gemini-4-neon",
 	},
 	"gemini-3.8-flash": {
-		Mode:   1,
-		Think:  4,
-		Header: "56fdd199312815e2",
-		Desc:   "Legacy everyday slot, now served by Gemini Helium",
+		Mode:    1,
+		Think:   4,
+		Header:  "56fdd199312815e2",
+		Desc:    "Legacy everyday slot, now served by Gemini Helium",
+		AliasOf: "gemini-helium",
 	},
 	"gemini-3.7-flash": {
-		Mode:   1,
-		Think:  4,
-		Header: "56fdd199312815e2",
-		Desc:   "Alias for gemini-3.8-flash (now served by Gemini Helium)",
+		Mode:    1,
+		Think:   4,
+		Header:  "56fdd199312815e2",
+		Desc:    "Alias for gemini-3.8-flash (now served by Gemini Helium)",
+		AliasOf: "gemini-helium",
 	},
 	"gemini-3.6-flash": {
-		Mode:   1,
-		Think:  4,
-		Header: "56fdd199312815e2",
-		Desc:   "Default fallback model, now served by Gemini Helium",
+		Mode:    1,
+		Think:   4,
+		Header:  "56fdd199312815e2",
+		Desc:    "Default fallback model, now served by Gemini Helium",
+		AliasOf: "gemini-helium",
 	},
 	"gemini-3.5-flash": {
-		Mode:   1,
-		Think:  4,
-		Header: "56fdd199312815e2",
-		Desc:   "Alias for gemini-3.6-flash (now served by Gemini Helium)",
+		Mode:    1,
+		Think:   4,
+		Header:  "56fdd199312815e2",
+		Desc:    "Alias for gemini-3.6-flash (now served by Gemini Helium)",
+		AliasOf: "gemini-helium",
 	},
 	"gemini-3.5-flash-thinking": {
 		Mode:  2,
@@ -162,6 +179,41 @@ var MODELS = map[string]Model{
 		Think: 4,
 		Desc:  "Lightweight fast model",
 	},
+}
+
+// Entry is a model as the listing endpoints show it.
+type Entry struct {
+	Name string
+	Desc string
+}
+
+// List returns each distinct model once, sorted by name. With a roster it lists what the accounts
+// offer; without one it lists the static registry minus its aliases.
+func List(roster []DynamicModel) []Entry {
+	byName := make(map[string]string)
+	for _, dm := range roster {
+		name, desc := dm.Name, dm.Desc
+		if m, ok := MODELS[name]; ok {
+			if m.AliasOf != "" {
+				name, m = m.AliasOf, MODELS[m.AliasOf]
+			}
+			desc = m.Desc
+		}
+		byName[name] = desc
+	}
+	if len(roster) == 0 {
+		for name, m := range MODELS {
+			if m.AliasOf == "" {
+				byName[name] = m.Desc
+			}
+		}
+	}
+	out := make([]Entry, 0, len(byName))
+	for name, desc := range byName {
+		out = append(out, Entry{Name: name, Desc: desc})
+	}
+	slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
+	return out
 }
 
 type Resolved struct {
@@ -231,6 +283,23 @@ func Resolve(modelName, defaultName string, dynamic ...DynamicModel) (Resolved, 
 		Fallback: fallback,
 		Extra:    cfg.Extra,
 	}, nil
+}
+
+// WithEffort adds the think level an OpenAI reasoning effort asks for to a model name. A name that
+// already carries @think keeps it, and an unknown effort changes nothing.
+func WithEffort(modelName, effort string) string {
+	if strings.Contains(modelName, "@think=") {
+		return modelName
+	}
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "none", "minimal", "low":
+		return modelName + "@think=4"
+	case "medium":
+		return modelName + "@think=2"
+	case "high", "xhigh", "max":
+		return modelName + "@think=0"
+	}
+	return modelName
 }
 
 func lookupDynamic(modelName string, dynamic []DynamicModel) (DynamicModel, bool) {
