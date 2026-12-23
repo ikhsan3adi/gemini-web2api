@@ -182,7 +182,7 @@ func (c *Client) UpdateBLIfNeeded() (string, bool, error) {
 	return c.UpdateBLIfNeededContext(context.Background())
 }
 
-// UpdateBLIfNeededContext is UpdateBLIfNeeded bounded by the caller's context; a cancelled
+// UpdateBLIfNeededContext is UpdateBLIfNeeded bounded by the caller's context; a canceled
 // context aborts the fetch instead of waiting for its own 15s timeout.
 func (c *Client) UpdateBLIfNeededContext(ctx context.Context) (string, bool, error) {
 	var cookieHeader string
