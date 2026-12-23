@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -13,6 +14,11 @@ import (
 	"github.com/ikhsan3adi/gemini-web2api/internal/models"
 	"github.com/ikhsan3adi/gemini-web2api/internal/multimodal"
 )
+
+// isClientError reports a failure the caller has to fix in the request.
+func isClientError(err error) bool {
+	return isSessionValidationError(err) || errors.Is(err, multimodal.ErrBadAttachment)
+}
 
 func setModelHeaders(w http.ResponseWriter, resolved models.Resolved) {
 	w.Header().Set("X-Resolved-Model", resolved.Name)
@@ -206,35 +212,35 @@ func (a *App) uploadImagesWith(gem *gemini.Client, tokenCache *multimodal.TokenC
 
 	for i, img := range images {
 		data := img.Data
+		mime := img.MIME
 
 		// If image has URL but no data, fetch the bytes first.
 		if len(data) == 0 && img.URL != "" {
-			fetched, err := multimodal.FetchImageBytes(requester, img.URL)
+			fetched, served, err := multimodal.FetchImageBytes(requester, img.URL)
 			if err != nil {
-				return nil, fmt.Errorf("image %d fetch failed: %w", i, err)
-			}
-			if len(fetched) == 0 {
-				return nil, fmt.Errorf("image %d fetch returned empty data", i)
+				return nil, fmt.Errorf("attachment %d: %w", i+1, err)
 			}
 			data = fetched
+			if served != "" && (img.Guessed || mime == "") {
+				mime = served
+			}
 		}
 
 		if len(data) == 0 {
-			return nil, fmt.Errorf("image %d has no data", i)
+			return nil, fmt.Errorf("attachment %d has no data", i+1)
 		}
 
 		// Detect MIME from magic bytes if not set or generic.
-		mime := img.MIME
 		if mime == "" || mime == "image/png" {
 			mime = multimodal.DetectMediaMime(data)
 		}
 
 		ref, err := multimodal.UploadImage(requester, tokens, data, mime, cookies, authUser)
 		if err != nil {
-			return nil, fmt.Errorf("image %d upload failed: %w", i, err)
+			return nil, fmt.Errorf("attachment %d upload failed: %w", i+1, err)
 		}
 		if ref == "" {
-			return nil, fmt.Errorf("image %d upload returned empty reference", i)
+			return nil, fmt.Errorf("attachment %d upload returned empty reference", i+1)
 		}
 		filename := img.Filename
 		if filename == "" {

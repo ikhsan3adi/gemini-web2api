@@ -85,9 +85,6 @@ func ImageFromURL(rawURL string) Image {
 
 // imageFromURLString resolves a URL string (remote or data:) into an Image.
 func imageFromURLString(rawURL, mimeHint string) (Image, bool) {
-	if rawURL == "" {
-		return Image{}, false
-	}
 	if strings.HasPrefix(rawURL, "data:") {
 		data, mime, err := DecodeDataURL(rawURL)
 		if err != nil {
@@ -95,11 +92,22 @@ func imageFromURLString(rawURL, mimeHint string) (Image, bool) {
 		}
 		return Image{Data: data, MIME: mime}, true
 	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return Image{}, false
+	}
+	return remoteImage(rawURL, mimeHint), true
+}
+
+// remoteImage keeps a declared MIME type; without one the URL extension is only a guess.
+func remoteImage(rawURL, mimeHint string) Image {
 	img := ImageFromURL(rawURL)
 	if mimeHint != "" {
 		img.MIME = mimeHint
+	} else {
+		img.Guessed = true
 	}
-	return img, true
+	return img
 }
 
 func partMime(m map[string]any) string {
@@ -202,27 +210,34 @@ func ImageFromPart(mapItem map[string]any) (Image, bool) {
 		if dataStr == "" {
 			return Image{}, false
 		}
+		var data []byte
 		if strings.HasPrefix(dataStr, "data:") {
-			data, decMime, err := DecodeDataURL(dataStr)
+			decoded, decMime, err := DecodeDataURL(dataStr)
 			if err != nil {
 				return Image{}, false
 			}
-			if mimeStr == "" {
+			data = decoded
+			if mimeStr == "" && strings.HasPrefix(decMime, "audio/") {
 				mimeStr = decMime
 			}
-			return Image{Data: data, MIME: mimeStr, Filename: filename}, true
-		}
-		decoded, err := multimodal.DecodeBase64Raw(dataStr)
-		if err != nil {
-			return Image{}, false
+		} else {
+			decoded, err := multimodal.DecodeBase64Raw(dataStr)
+			if err != nil {
+				return Image{}, false
+			}
+			data = decoded
 		}
 		if mimeStr == "" {
 			mimeStr = audioMimeFromFormat(fmtStr)
 		}
 		if mimeStr == "" {
-			mimeStr = multimodal.DetectMediaMime(decoded)
+			mimeStr = multimodal.DetectMediaMime(data)
 		}
-		return Image{Data: decoded, MIME: mimeStr, Filename: filename}, true
+		// Uploading it as anything else would have the model answer about audio it never got.
+		if !strings.HasPrefix(mimeStr, "audio/") {
+			return Image{}, false
+		}
+		return Image{Data: data, MIME: mimeStr, Filename: filename}, true
 	case "file", "input_file":
 		var src map[string]any
 		if obj, ok := mapItem["file"].(map[string]any); ok {
@@ -239,14 +254,14 @@ func ImageFromPart(mapItem map[string]any) (Image, bool) {
 			mimeStr = partMime(mapItem)
 		}
 		var dataStr string
-		for _, k := range []string{"file_data", "data", "base64", "url"} {
+		for _, k := range []string{"file_data", "data", "base64", "url", "file_url"} {
 			if s, _ := src[k].(string); s != "" {
 				dataStr = s
 				break
 			}
 		}
 		if dataStr == "" {
-			for _, k := range []string{"file_data", "data", "base64", "url"} {
+			for _, k := range []string{"file_data", "data", "base64", "url", "file_url"} {
 				if s, _ := mapItem[k].(string); s != "" {
 					dataStr = s
 					break
@@ -267,10 +282,7 @@ func ImageFromPart(mapItem map[string]any) (Image, bool) {
 			return Image{Data: data, MIME: mimeStr, Filename: filename}, true
 		}
 		if strings.HasPrefix(dataStr, "http://") || strings.HasPrefix(dataStr, "https://") {
-			img := ImageFromURL(dataStr)
-			if mimeStr != "" {
-				img.MIME = mimeStr
-			}
+			img := remoteImage(dataStr, mimeStr)
 			img.Filename = filename
 			return img, true
 		}
@@ -285,6 +297,22 @@ func ImageFromPart(mapItem map[string]any) (Image, bool) {
 	}
 
 	return Image{}, false
+}
+
+// isAttachmentPart reports whether a content part type carries a file. One that
+// cannot be used must fail the request: without it the model answers about
+// something it never got.
+func isAttachmentPart(partType string) bool {
+	switch partType {
+	case "image_url", "input_image", "image", "input_audio", "audio_url", "audio",
+		"file", "input_file", "document", "video_url", "input_video", "video":
+		return true
+	}
+	return false
+}
+
+func badAttachment(index int, partType string) error {
+	return fmt.Errorf("%w: attachment %d (%s) is broken or unsupported", multimodal.ErrBadAttachment, index, partType)
 }
 
 func audioMimeFromFormat(format string) string {
@@ -394,7 +422,11 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 						if t, ok := mapItem["text"].(string); ok {
 							textParts = append(textParts, t)
 						}
-					} else if img, ok := ImageFromPart(mapItem); ok {
+					} else if isAttachmentPart(iType) {
+						img, ok := ImageFromPart(mapItem)
+						if !ok || (img.URL == "" && len(img.Data) == 0) {
+							return "", nil, badAttachment(len(images)+1, iType)
+						}
 						images = append(images, img)
 						textParts = append(textParts, mediaPlaceholder(img.MIME))
 					}

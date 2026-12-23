@@ -54,7 +54,10 @@ func (a *App) prepareAnthropicRequest(r *http.Request) (*preparedAnthropicReques
 	}
 
 	prompt, images, err := format.MessagesToPrompt(chatReq)
-	if err != nil || strings.TrimSpace(prompt) == "" {
+	if err != nil {
+		return nil, http.StatusBadRequest, "invalid_request_error", err.Error()
+	}
+	if strings.TrimSpace(prompt) == "" {
 		return nil, http.StatusBadRequest, "invalid_request_error", "empty prompt"
 	}
 
@@ -105,7 +108,7 @@ func (a *App) handleMessages(w http.ResponseWriter, r *http.Request) {
 
 	text, plan, err := a.generateWithSession(w, r, prep.resolved, prep.chatReq)
 	if err != nil {
-		if isSessionValidationError(err) {
+		if isClientError(err) {
 			writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		} else {
 			writeAnthropicError(w, http.StatusBadGateway, "api_error", fmt.Sprintf("upstream error: %v", err))
@@ -268,7 +271,7 @@ func (a *App) streamAnthropicLive(w http.ResponseWriter, r *http.Request, msgID 
 
 	if emitErr != nil {
 		if !started {
-			if isSessionValidationError(emitErr) {
+			if isClientError(emitErr) {
 				writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", emitErr.Error())
 			} else {
 				writeAnthropicError(w, http.StatusBadGateway, "api_error", fmt.Sprintf("upstream error: %v", emitErr))
