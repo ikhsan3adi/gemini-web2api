@@ -8,6 +8,9 @@ type OpenAIChatRequest struct {
 	Stream     bool            `json:"stream"`
 
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+
+	// Fetch downloads a remote attachment while the prompt that will be sent is built.
+	Fetch func(url string) (data []byte, mime string, err error) `json:"-"`
 }
 
 type OpenAIMessage struct {

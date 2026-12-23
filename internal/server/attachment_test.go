@@ -105,6 +105,8 @@ func TestBrokenAttachmentIsRefused(t *testing.T) {
 		{"google inlineData", googlePath, googleBody(`{"inlineData":{"mimeType":"audio/mpeg","data":"!!!"}}`), "inlineData"},
 		{"google fileData", googlePath, googleBody(`{"fileData":{"mimeType":"audio/mpeg","fileUri":"gs://b/a.mp3"}}`), "fileData"},
 		{"google inline_data", googlePath, googleBody(`{"inline_data":{"mime_type":"audio/mpeg","data":"SUQz"}}`), "inline_data"},
+		{"relative file_url", "/v1/responses", responsesBody(`{"type":"input_file","file_url":"/files/clip"}`), "input_file"},
+		{"google text beside broken data", googlePath, googleBody(`{"text":"and","inlineData":{"mimeType":"audio/mpeg","data":"!!!"}}`), "inlineData"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -147,6 +149,85 @@ func TestRemoteAttachment(t *testing.T) {
 				t.Errorf("uploaded types = %v, want %v", mock.uploadTypes, tt.wantTypes)
 			}
 		})
+	}
+}
+
+func assertAudioUpload(t *testing.T, mock *uploadMock, rec *httptest.ResponseRecorder, mimeType string) {
+	t.Helper()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !slices.Equal(mock.uploadTypes, []string{mimeType}) {
+		t.Errorf("uploaded types = %v, want [%s]", mock.uploadTypes, mimeType)
+	}
+	if len(mock.calls) != 1 || !strings.Contains(mock.calls[0].prompt, "[Audio attached]") {
+		t.Errorf("prompt does not say audio: %+v", mock.calls)
+	}
+}
+
+func TestRemoteAudioIsNamedAudio(t *testing.T) {
+	const download = "https://files.example/download"
+	tests := []struct{ name, part, served, body, want string }{
+		{"URL name", `{"type":"input_file","file_url":"https://files.example/clip.webm?sig=a.b"}`, "application/octet-stream", "bytes", "audio/webm"},
+		{"file name", `{"type":"input_file","file_url":"` + download + `","filename":"clip.ogg"}`, "application/octet-stream", "bytes", "audio/ogg"},
+		{"webm bytes", `{"type":"input_file","file_url":"` + download + `"}`, "application/octet-stream", "\x1a\x45\xdf\xa3 opus in webm", "audio/webm"},
+		{"mp4 bytes", `{"type":"input_file","file_url":"` + download + `"}`, "", "\x00\x00\x00\x20ftypisom\x00\x00\x02\x00", "audio/mp4"},
+		{"served type", `{"type":"input_file","file_url":"` + download + `"}`, "Audio/WebM", "bytes", "audio/webm"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app, mock := newUploadApp(t)
+			fetches := 0
+			mock.remote = func(*http.Request) (*http.Response, error) {
+				fetches++
+				return mockResponse(http.StatusOK, tt.served, tt.body), nil
+			}
+			assertAudioUpload(t, mock, postJSON(app, "/v1/responses", responsesBody(tt.part)), tt.want)
+			if fetches != 1 {
+				t.Errorf("fetches = %d, want 1", fetches)
+			}
+		})
+	}
+}
+
+func TestMIMETypeCaseIsIgnored(t *testing.T) {
+	tests := []struct{ name, path, body, want string }{
+		{"input_audio", chatPath, chatBody(`{"type":"input_audio","input_audio":{"data":"aGVsbG8=","format":"webm","mime_type":"Audio/WebM"}}`), "audio/webm"},
+		{"data URL", chatPath, chatBody(`{"type":"image_url","image_url":{"url":"data:Audio/MPEG;base64,SUQz"}}`), "audio/mpeg"},
+		{"google", googlePath, googleBody(`{"inlineData":{"mimeType":"AUDIO/MPEG","data":"SUQz"}}`), "audio/mpeg"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			app, mock := newUploadApp(t)
+			assertAudioUpload(t, mock, postJSON(app, tt.path, tt.body), tt.want)
+		})
+	}
+}
+
+func TestRebuiltSessionRefusesExpiredAttachment(t *testing.T) {
+	app, mock := newUploadApp(t)
+	status := http.StatusOK
+	mock.remote = func(*http.Request) (*http.Response, error) {
+		return mockResponse(status, "audio/wav", "wav"), nil
+	}
+	turn := func(messages string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", chatPath, strings.NewReader(`{"model":"gemini-4-neon","messages":[`+messages+`]}`))
+		req.Header.Set("Authorization", "Bearer sk-test")
+		req.Header.Set("X-Session-Id", "rebuild")
+		rec := httptest.NewRecorder()
+		app.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	const first = `{"role":"user","content":[{"type":"text","text":"Listen"},{"type":"file","file":{"file_url":"https://files.example/a.wav"}}]}`
+	if rec := turn(first); rec.Code != http.StatusOK {
+		t.Fatalf("turn 1 = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	status = http.StatusNotFound
+	mock.failNextWith = http.StatusBadRequest // the old session is gone, so it is rebuilt from the history
+	rec := turn(first + `,{"role":"assistant","content":"Reply #1"},{"role":"user","content":"Again"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "bad attachment") {
+		t.Fatalf("turn 2 answered without the attachment: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

@@ -148,8 +148,9 @@ func GoogleContentsToPrompt(req models.GoogleGenerateRequest) (string, []Image, 
 			}
 			if p.Text != "" {
 				msgParts = append(msgParts, p.Text)
-			} else if p.InlineData != nil {
-				mime := p.InlineData.MIMEType
+			}
+			if p.InlineData != nil {
+				mime := strings.ToLower(p.InlineData.MIMEType)
 				if mime == "" {
 					mime = "image/png"
 				}

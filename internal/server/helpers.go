@@ -182,6 +182,35 @@ func (a *App) uploadImagesFor(acc *accounts.Account, images []format.Image) ([]s
 	return a.uploadImagesWith(acc.Client, acc.Tokens, authUser, images)
 }
 
+// requester is the HTTP client that speaks for gem.
+func (a *App) requester(gem *gemini.Client) gemini.Requester {
+	if gem != nil && gem.HTTP != nil {
+		return gem.HTTP
+	}
+	if a.HTTPClient != nil {
+		return a.HTTPClient
+	}
+	return createHTTPClient(a.Cfg)
+}
+
+// attachmentFetcher downloads each remote attachment of one request once.
+func (a *App) attachmentFetcher() func(string) ([]byte, string, error) {
+	type fetched struct {
+		data []byte
+		mime string
+		err  error
+	}
+	done := map[string]fetched{}
+	return func(url string) ([]byte, string, error) {
+		f, ok := done[url]
+		if !ok {
+			f.data, f.mime, f.err = multimodal.FetchImageBytes(a.requester(a.Gem), url)
+			done[url] = f
+		}
+		return f.data, f.mime, f.err
+	}
+}
+
 func (a *App) uploadImagesWith(gem *gemini.Client, tokenCache *multimodal.TokenCache, authUser string, images []format.Image) ([]string, error) {
 	if len(images) == 0 {
 		return nil, nil
@@ -193,17 +222,7 @@ func (a *App) uploadImagesWith(gem *gemini.Client, tokenCache *multimodal.TokenC
 	}
 	var fileRefs []string
 
-	var requester gemini.Requester
-	if gem != nil && gem.HTTP != nil {
-		requester = gem.HTTP
-	}
-	if requester == nil {
-		if a.HTTPClient != nil {
-			requester = a.HTTPClient
-		} else {
-			requester = createHTTPClient(a.Cfg)
-		}
-	}
+	requester := a.requester(gem)
 
 	var cookies *gemini.CookieCache
 	if gem != nil {
@@ -212,25 +231,12 @@ func (a *App) uploadImagesWith(gem *gemini.Client, tokenCache *multimodal.TokenC
 
 	for i, img := range images {
 		data := img.Data
-		mime := img.MIME
-
-		// If image has URL but no data, fetch the bytes first.
-		if len(data) == 0 && img.URL != "" {
-			fetched, served, err := multimodal.FetchImageBytes(requester, img.URL)
-			if err != nil {
-				return nil, fmt.Errorf("attachment %d: %w", i+1, err)
-			}
-			data = fetched
-			if served != "" && (img.Guessed || mime == "") {
-				mime = served
-			}
-		}
-
 		if len(data) == 0 {
 			return nil, fmt.Errorf("attachment %d has no data", i+1)
 		}
 
 		// Detect MIME from magic bytes if not set or generic.
+		mime := img.MIME
 		if mime == "" || mime == "image/png" {
 			mime = multimodal.DetectMediaMime(data)
 		}

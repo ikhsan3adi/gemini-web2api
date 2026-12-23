@@ -92,10 +92,14 @@ func DetectMediaMime(data []byte) string {
 		if data[4] == 'f' && data[5] == 't' && data[6] == 'y' && data[7] == 'p' {
 			brand := string(data[8:12])
 			switch brand {
-			case "M4A ", "M4B ":
+			case "M4A ", "M4B ", "isom", "iso2", "mp41", "mp42", "dash":
 				return "audio/mp4"
 			}
 		}
+	}
+	// EBML, the WebM container.
+	if len(data) >= 4 && data[0] == 0x1A && data[1] == 0x45 && data[2] == 0xDF && data[3] == 0xA3 {
+		return "audio/webm"
 	}
 	if len(data) >= 4 {
 		if data[0] == 'O' && data[1] == 'g' && data[2] == 'g' && data[3] == 'S' {

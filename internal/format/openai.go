@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 
@@ -29,7 +30,7 @@ func DecodeDataURL(dataURL string) ([]byte, string, error) {
 	if m == nil {
 		return nil, "", fmt.Errorf("not a data URL")
 	}
-	mime := m[1]
+	mime := strings.ToLower(m[1])
 	if mime == "" {
 		mime = "image/png"
 	}
@@ -57,30 +58,33 @@ func DecodeDataURL(dataURL string) ([]byte, string, error) {
 
 // ImageFromURL returns an Image with URL set for remote passthrough.
 func ImageFromURL(rawURL string) Image {
-	// Try to extract MIME from URL extension
 	mime := "image/png"
-	if extIdx := strings.LastIndex(rawURL, "."); extIdx != -1 {
-		ext := strings.ToLower(rawURL[extIdx:])
-		// Strip query params
-		if qIdx := strings.Index(ext, "?"); qIdx != -1 {
-			ext = ext[:qIdx]
-		}
-		switch ext {
-		case ".jpg", ".jpeg":
-			mime = "image/jpeg"
-		case ".png":
-			mime = "image/png"
-		case ".gif":
-			mime = "image/gif"
-		case ".webp":
-			mime = "image/webp"
-		case ".bmp":
-			mime = "image/bmp"
-		case ".svg":
-			mime = "image/svg+xml"
+	if parsed, err := url.Parse(rawURL); err == nil {
+		if named := mimeForName(parsed.Path); named != "" {
+			mime = named
 		}
 	}
 	return Image{URL: rawURL, MIME: mime}
+}
+
+// mimeForName guesses a MIME type from a file name's extension; "" when unknown.
+func mimeForName(name string) string {
+	switch ext := strings.ToLower(path.Ext(name)); ext {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".png":
+		return "image/png"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".bmp":
+		return "image/bmp"
+	case ".svg":
+		return "image/svg+xml"
+	default:
+		return audioMimeFromFormat(ext)
+	}
 }
 
 // imageFromURLString resolves a URL string (remote or data:) into an Image.
@@ -113,7 +117,7 @@ func remoteImage(rawURL, mimeHint string) Image {
 func partMime(m map[string]any) string {
 	for _, k := range []string{"mime_type", "mime", "media_type"} {
 		if s, _ := m[k].(string); s != "" {
-			return s
+			return strings.ToLower(s)
 		}
 	}
 	return ""
@@ -254,36 +258,30 @@ func ImageFromPart(mapItem map[string]any) (Image, bool) {
 			mimeStr = partMime(mapItem)
 		}
 		var dataStr string
-		for _, k := range []string{"file_data", "data", "base64", "url", "file_url"} {
-			if s, _ := src[k].(string); s != "" {
-				dataStr = s
-				break
-			}
-		}
-		if dataStr == "" {
+		isURL := false
+		for _, source := range []map[string]any{src, mapItem} {
 			for _, k := range []string{"file_data", "data", "base64", "url", "file_url"} {
-				if s, _ := mapItem[k].(string); s != "" {
+				if s, _ := source[k].(string); s != "" && dataStr == "" {
 					dataStr = s
-					break
+					isURL = k == "url" || k == "file_url"
 				}
 			}
 		}
 		if dataStr == "" {
 			return Image{}, false
 		}
-		if strings.HasPrefix(dataStr, "data:") {
-			data, decMime, err := DecodeDataURL(dataStr)
-			if err != nil {
+		lower := strings.ToLower(dataStr)
+		if isURL || strings.HasPrefix(dataStr, "data:") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+			img, ok := imageFromURLString(dataStr, mimeStr)
+			if !ok {
 				return Image{}, false
 			}
-			if mimeStr == "" {
-				mimeStr = decMime
-			}
-			return Image{Data: data, MIME: mimeStr, Filename: filename}, true
-		}
-		if strings.HasPrefix(dataStr, "http://") || strings.HasPrefix(dataStr, "https://") {
-			img := remoteImage(dataStr, mimeStr)
 			img.Filename = filename
+			if mimeStr != "" {
+				img.MIME = mimeStr
+			} else if named := mimeForName(filename); named != "" && img.URL != "" {
+				img.MIME = named
+			}
 			return img, true
 		}
 		decoded, err := multimodal.DecodeBase64Raw(dataStr)
@@ -297,6 +295,22 @@ func ImageFromPart(mapItem map[string]any) (Image, bool) {
 	}
 
 	return Image{}, false
+}
+
+// fetchRemote downloads a remote attachment so that the prompt names what it turned out to be.
+func fetchRemote(img *Image, fetch func(string) ([]byte, string, error)) error {
+	data, served, err := fetch(img.URL)
+	if err != nil {
+		return err
+	}
+	img.Data = data
+	if served != "" && img.Guessed {
+		img.MIME = served
+	}
+	if img.MIME == "image/png" {
+		img.MIME = multimodal.DetectMediaMime(data)
+	}
+	return nil
 }
 
 // isAttachmentPart reports whether a content part type carries a file. One that
@@ -426,6 +440,11 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 						img, ok := ImageFromPart(mapItem)
 						if !ok || (img.URL == "" && len(img.Data) == 0) {
 							return "", nil, badAttachment(len(images)+1, iType)
+						}
+						if img.URL != "" && req.Fetch != nil {
+							if err := fetchRemote(&img, req.Fetch); err != nil {
+								return "", nil, fmt.Errorf("attachment %d: %w", len(images)+1, err)
+							}
 						}
 						images = append(images, img)
 						textParts = append(textParts, mediaPlaceholder(img.MIME))
