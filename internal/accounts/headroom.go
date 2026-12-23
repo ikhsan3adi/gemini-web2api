@@ -36,7 +36,7 @@ func (acc *Account) load(now time.Time) (load float64, known bool) {
 			load = max(load, w.Used)
 		}
 	}
-	return load + pendingRequestLoad*float64(st.requests-st.usageRequests), true
+	return load + pendingRequestLoad*float64(max(0, st.requests-st.usageRequests)), true
 }
 
 // pickMostHeadroom prefers accounts whose usage is known and falls back to the least used one when none is.
