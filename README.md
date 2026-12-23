@@ -319,6 +319,8 @@ Enable the embedded single-binary Admin UI to add, drag-and-drop import, test, e
 
 Open `http://localhost:8081/admin`. Stored accounts are saved atomically to `accounts.json` (`0600` permissions) and raw cookie values are never returned by read endpoints.
 
+Loopback-only mode reads `r.RemoteAddr`, so it cannot see the real client when a reverse proxy forwards to the same host: every request then looks local and the admin API answers without a token. Set `admin_token` (or `GEMINI_WEB2API_ADMIN_TOKEN`) whenever a proxy sits in front of the service.
+
 #### CLI Subcommands
 
 ```bash
