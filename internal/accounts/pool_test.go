@@ -165,6 +165,22 @@ func TestPoolStorePersistenceAndSync(t *testing.T) {
 	if v2.ID != v1.ID || v2.CookieCount != 3 || v2.Proxy != "" {
 		t.Errorf("unexpected updated view: %+v", v2)
 	}
+	// The synced cookie names no auth user, so the stored index stays as it was.
+	if v2.AuthUser != v1.AuthUser {
+		t.Errorf("auth_user changed on sync without one: %q -> %q", v1.AuthUser, v2.AuthUser)
+	}
+
+	// A cookie that names another Google account carries its own index.
+	rotated, _, err := pool.SyncCookie(SyncInput{
+		Label:  "primary",
+		Cookie: `{"cookie":"SAPISID=sap3; __Secure-1PSID=psid3; SID=sid3","auth_user":"2"}`,
+	})
+	if err != nil {
+		t.Fatalf("SyncCookie rotate: %v", err)
+	}
+	if rotated.AuthUser != "2" {
+		t.Errorf("auth_user after cookie rotation = %q, want 2", rotated.AuthUser)
+	}
 
 	if err := pool.SetStrategy(StrategyLeastUsed); err != nil {
 		t.Fatalf("SetStrategy: %v", err)

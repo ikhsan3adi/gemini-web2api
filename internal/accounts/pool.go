@@ -1159,6 +1159,7 @@ func (p *Pool) Update(id string, patch AccountPatch) (AccountView, error) {
 	}
 
 	cookieChanged := false
+	cookieAuthUser := ""
 	if patch.Cookie != nil && strings.TrimSpace(*patch.Cookie) != "" {
 		raw := strings.TrimSpace(*patch.Cookie)
 		info, err := gemini.ParseCookieContent(raw)
@@ -1171,6 +1172,7 @@ func (p *Pool) Update(id string, patch AccountPatch) (AccountView, error) {
 		next.Cookie = raw
 		next.CookieFile = ""
 		cookieChanged = true
+		cookieAuthUser = info.AuthUser
 	}
 	if patch.CookieFile != nil && strings.TrimSpace(*patch.CookieFile) != "" {
 		next.CookieFile = strings.TrimSpace(*patch.CookieFile)
@@ -1181,6 +1183,9 @@ func (p *Pool) Update(id string, patch AccountPatch) (AccountView, error) {
 	}
 	if patch.AuthUser != nil {
 		next.AuthUser = strings.TrimSpace(*patch.AuthUser)
+	} else if cookieChanged && cookieAuthUser != "" {
+		// A rotated cookie may belong to another Google account, so take the index it names.
+		next.AuthUser = cookieAuthUser
 	}
 	if patch.Proxy != nil {
 		proxy := strings.TrimSpace(*patch.Proxy)
