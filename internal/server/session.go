@@ -861,14 +861,7 @@ func (a *App) poolMaxAttempts() int {
 	if a.Pool == nil {
 		return 1
 	}
-	n := a.Pool.EnabledCount()
-	if n < 1 {
-		return 1
-	}
-	if n > 4 {
-		return 4
-	}
-	return n
+	return max(a.Pool.EnabledCount(), 1)
 }
 
 func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolved models.Resolved, chatReq models.OpenAIChatRequest) (string, *SessionPlan, error) {

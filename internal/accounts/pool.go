@@ -717,13 +717,8 @@ func ShouldFailover(err error) bool {
 			ue.Status == http.StatusForbidden ||
 			ue.Status >= http.StatusInternalServerError
 	case "bard":
-		msg := strings.ToLower(ue.Msg)
-		return strings.Contains(msg, "1052") ||
-			strings.Contains(msg, "1037") ||
-			strings.Contains(msg, "429") ||
-			strings.Contains(msg, "rate") ||
-			strings.Contains(msg, "quota") ||
-			strings.Contains(msg, "unauthorized")
+		// Upstream rejects per account: 1095 keeps coming back on one while others answer the same request.
+		return strings.Contains(ue.Msg, "BardErrorInfo [")
 	default:
 		return false
 	}

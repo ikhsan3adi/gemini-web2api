@@ -274,3 +274,45 @@ func TestMultiAccountFailoverAndSessionAffinity(t *testing.T) {
 		t.Errorf("expected Account A rollover call with empty CID, got %+v", mockA.calls)
 	}
 }
+
+func TestRejectedRequestGoesToEveryOtherAccount(t *testing.T) {
+	for _, stream := range []string{"false", "true"} {
+		t.Run("stream="+stream, func(t *testing.T) {
+			cfg := config.Default()
+			cfg.RetryAttempts = 1
+			cfg.AccountStrategy = accounts.StrategyFailover
+			cfg.AccountsFile = filepath.Join(t.TempDir(), "accounts.json")
+			cfg.APIKeys = []string{"sk-multi"}
+			app := New(cfg, "test")
+
+			var mocks []*sessionMockRequester
+			for _, label := range []string{"a", "b", "c", "d", "e"} {
+				view, err := app.Pool.Add(accounts.AccountInput{Label: label, Cookie: "SAPISID=" + label})
+				if err != nil {
+					t.Fatal(err)
+				}
+				mock := &sessionMockRequester{rejectCode: 1095}
+				acc, _ := app.Pool.FindByIDOrLabel(view.ID)
+				acc.Client.HTTP = mock
+				mocks = append(mocks, mock)
+			}
+			mocks[4].rejectCode = 0
+
+			for turn := 1; turn <= 2; turn++ {
+				req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(
+					`{"model":"gemini-4-neon","stream":`+stream+`,"messages":[{"role":"user","content":"Hello"}]}`))
+				req.Header.Set("Authorization", "Bearer sk-multi")
+				rec := httptest.NewRecorder()
+				app.Handler().ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Reply #") {
+					t.Fatalf("turn %d: expected the fifth account's answer, got %d: %s", turn, rec.Code, rec.Body.String())
+				}
+			}
+			for i, mock := range mocks[:4] {
+				if len(mock.calls) != 1 {
+					t.Errorf("rejecting account %d was called %d times; it should rest after the first rejection", i+1, len(mock.calls))
+				}
+			}
+		})
+	}
+}

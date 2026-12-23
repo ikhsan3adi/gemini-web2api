@@ -301,7 +301,7 @@ With cookies and `session_enabled: true`, the proxy keeps Gemini Web thread stat
 
 ### 5. Multi-Account Pool & Easy Account Management
 
-Run a pool of multiple Gemini accounts with per-account `auth_user` and `proxy` settings, automatic failover with exponential cooldown on upstream errors (`429`, `302`, `401/403`, `5xx`), and session affinity (stateful conversations stay pinned to their account and roll over cleanly if that account is disabled or cooled down).
+Run a pool of multiple Gemini accounts with per-account `auth_user` and `proxy` settings, automatic failover with exponential cooldown on upstream errors (`429`, `302`, `401/403`, `5xx`) and rejections (`BardErrorInfo`), and session affinity (stateful conversations stay pinned to their account and roll over cleanly if that account is disabled or cooled down).
 
 Existing single-account `cookie.json` and anonymous setups continue to work unchanged.
 
