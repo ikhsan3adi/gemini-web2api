@@ -32,7 +32,12 @@ func FetchLatestBL(client Requester) (string, error) {
 // FetchSessionParams fetches the Gemini frontend page and extracts the latest BL
 // identifier and, when authenticated cookies are supplied, the SNlM0e XSRF token.
 func FetchSessionParams(client Requester, cookieHeader, authUser string) (string, string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	return FetchSessionParamsContext(context.Background(), client, cookieHeader, authUser)
+}
+
+// FetchSessionParamsContext is FetchSessionParams bounded by the caller's context as well as its own timeout.
+func FetchSessionParamsContext(parent context.Context, client Requester, cookieHeader, authUser string) (string, string, error) {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 
 	reqURL := fmt.Sprintf("https://gemini.google.com%s/app", AccountPrefix(authUser))

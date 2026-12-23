@@ -1,6 +1,7 @@
 package gemini
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -90,6 +91,12 @@ func (c *Client) EnsureModelsDiscovered() {
 
 // DiscoverModels queries Gemini's GetUserStatus RPC (otAQ7b) to discover account models dynamically.
 func (c *Client) DiscoverModels() ([]DiscoveredModel, error) {
+	return c.DiscoverModelsContext(context.Background())
+}
+
+// DiscoverModelsContext is DiscoverModels bounded by the caller's context, so a hung
+// upstream request ends with the caller instead of the client timeout.
+func (c *Client) DiscoverModelsContext(ctx context.Context) ([]DiscoveredModel, error) {
 	if c.Cookies == nil {
 		return nil, nil
 	}
@@ -130,7 +137,7 @@ func (c *Client) DiscoverModels() ([]DiscoveredModel, error) {
 		form.Set("at", xsrf)
 	}
 
-	req, err := http.NewRequest("POST", endpoint, strings.NewReader(form.Encode()))
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, err
 	}

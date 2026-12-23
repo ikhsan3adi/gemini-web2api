@@ -179,6 +179,12 @@ func (c *Client) resolveXSRF(cookieInfo CookieInfo) string {
 // UpdateBLIfNeeded fetches the latest BL (and SNlM0e XSRF token when cookies are configured)
 // from Gemini and updates cached state if different from current. Returns (newBL, changed, error).
 func (c *Client) UpdateBLIfNeeded() (string, bool, error) {
+	return c.UpdateBLIfNeededContext(context.Background())
+}
+
+// UpdateBLIfNeededContext is UpdateBLIfNeeded bounded by the caller's context; a cancelled
+// context aborts the fetch instead of waiting for its own 15s timeout.
+func (c *Client) UpdateBLIfNeededContext(ctx context.Context) (string, bool, error) {
 	var cookieHeader string
 	authUser := c.Cfg.AuthUser
 	if c.Cookies != nil {
@@ -190,7 +196,7 @@ func (c *Client) UpdateBLIfNeeded() (string, bool, error) {
 		}
 	}
 
-	newBL, newXSRF, err := FetchSessionParams(c.HTTP, cookieHeader, authUser)
+	newBL, newXSRF, err := FetchSessionParamsContext(ctx, c.HTTP, cookieHeader, authUser)
 	if err != nil {
 		return "", false, err
 	}

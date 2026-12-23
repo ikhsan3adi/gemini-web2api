@@ -244,7 +244,7 @@ func (a *App) handleAdminAccountsDelete(w http.ResponseWriter, r *http.Request) 
 
 func (a *App) handleAdminAccountsTest(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	res, err := a.Pool.Test(id)
+	res, err := a.Pool.TestContext(r.Context(), id)
 	if err != nil {
 		writeAdminPoolError(w, err)
 		return

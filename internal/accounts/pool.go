@@ -1370,16 +1370,27 @@ func (p *Pool) Reset(id string) (AccountView, error) {
 	return p.viewOf(acc, p.now()), nil
 }
 
+// testTimeout bounds a live account check so a slow account cannot hold the caller open.
+const testTimeout = 45 * time.Second
+
 func (p *Pool) Test(id string) (TestResult, error) {
+	return p.TestContext(context.Background(), id)
+}
+
+// TestContext is Test bounded by the caller's context as well as the test's own timeout.
+func (p *Pool) TestContext(parent context.Context, id string) (TestResult, error) {
 	acc := p.getByID(id)
 	if acc == nil || acc == p.anonymous {
 		return TestResult{}, ErrNotFound
 	}
 
+	ctx, cancel := context.WithTimeout(parent, testTimeout)
+	defer cancel()
+
 	start := time.Now()
 	acc.Client.ResetDiscovery()
 
-	bl, _, blErr := acc.Client.UpdateBLIfNeeded()
+	bl, _, blErr := acc.Client.UpdateBLIfNeededContext(ctx)
 	if bl == "" {
 		bl = acc.Client.CurrentBL()
 	}
@@ -1388,7 +1399,7 @@ func (p *Pool) Test(id string) (TestResult, error) {
 	var discErr error
 	var discovered []gemini.DiscoveredModel
 	if blErr == nil {
-		discovered, discErr = acc.Client.DiscoverModels()
+		discovered, discErr = acc.Client.DiscoverModelsContext(ctx)
 	}
 
 	elapsed := time.Since(start).Milliseconds()
