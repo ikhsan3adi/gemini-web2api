@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/config"
@@ -34,6 +35,23 @@ func applyPersistenceFlags(inner []any, cfg config.Config) {
 // BuildBody constructs a stateless form-encoded payload (`f.req`) expected by Gemini's frontend RPC endpoint.
 func BuildBody(prompt string, modelID, thinkMode int, fileRefs []string, extra map[int]any, cfg config.Config) string {
 	return BuildBodyWithMeta(prompt, modelID, thinkMode, fileRefs, extra, cfg, SessionMeta{})
+}
+
+// FormatFileRef attaches an upload filename to a Scotty file reference.
+func FormatFileRef(ref, filename string) string {
+	if filename == "" {
+		return ref
+	}
+	return ref + "\x00" + filename
+}
+
+// ParseFileRef splits an encoded file reference into its Scotty path and optional filename.
+func ParseFileRef(encoded string) (string, string) {
+	ref, name, ok := strings.Cut(encoded, "\x00")
+	if !ok {
+		return encoded, ""
+	}
+	return ref, name
 }
 
 // Thinking levels as Gemini Web sends them. The level in the model header decides; the payload repeats it.
@@ -66,7 +84,11 @@ func BuildBodyWithMeta(prompt string, modelID, thinkMode int, fileRefs []string,
 	if len(fileRefs) > 0 {
 		refs := make([]any, len(fileRefs))
 		for i, ref := range fileRefs {
-			refs[i] = []any{[]any{ref, 1}, fmt.Sprintf("image_%d.png", i+1)}
+			r, name := ParseFileRef(ref)
+			if name == "" {
+				name = fmt.Sprintf("image_%d.png", i+1)
+			}
+			refs[i] = []any{[]any{r, 1}, name}
 		}
 		inner[0] = []any{prompt, 0, nil, refs, nil, nil, 0}
 	} else {

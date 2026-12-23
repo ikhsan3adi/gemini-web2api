@@ -176,9 +176,136 @@ func ImageFromPart(mapItem map[string]any) (Image, bool) {
 			}
 			return Image{Data: decoded, MIME: mime}, true
 		}
+	case "input_audio":
+		var dataStr, fmtStr, mimeStr, filename string
+		if obj, ok := mapItem["input_audio"].(map[string]any); ok {
+			dataStr, _ = obj["data"].(string)
+			fmtStr, _ = obj["format"].(string)
+			mimeStr = partMime(obj)
+			filename, _ = obj["filename"].(string)
+		}
+		if dataStr == "" {
+			dataStr, _ = mapItem["data"].(string)
+		}
+		if dataStr == "" {
+			dataStr, _ = mapItem["base64"].(string)
+		}
+		if fmtStr == "" {
+			fmtStr, _ = mapItem["format"].(string)
+		}
+		if mimeStr == "" {
+			mimeStr = partMime(mapItem)
+		}
+		if filename == "" {
+			filename, _ = mapItem["filename"].(string)
+		}
+		if dataStr == "" {
+			return Image{}, false
+		}
+		if strings.HasPrefix(dataStr, "data:") {
+			data, decMime, err := DecodeDataURL(dataStr)
+			if err != nil {
+				return Image{}, false
+			}
+			if mimeStr == "" {
+				mimeStr = decMime
+			}
+			return Image{Data: data, MIME: mimeStr, Filename: filename}, true
+		}
+		decoded, err := multimodal.DecodeBase64Raw(dataStr)
+		if err != nil {
+			return Image{}, false
+		}
+		if mimeStr == "" {
+			mimeStr = audioMimeFromFormat(fmtStr)
+		}
+		if mimeStr == "" {
+			mimeStr = multimodal.DetectMediaMime(decoded)
+		}
+		return Image{Data: decoded, MIME: mimeStr, Filename: filename}, true
+	case "file", "input_file":
+		var src map[string]any
+		if obj, ok := mapItem["file"].(map[string]any); ok {
+			src = obj
+		} else {
+			src = mapItem
+		}
+		filename, _ := src["filename"].(string)
+		if filename == "" {
+			filename, _ = mapItem["filename"].(string)
+		}
+		mimeStr := partMime(src)
+		if mimeStr == "" {
+			mimeStr = partMime(mapItem)
+		}
+		var dataStr string
+		for _, k := range []string{"file_data", "data", "base64", "url"} {
+			if s, _ := src[k].(string); s != "" {
+				dataStr = s
+				break
+			}
+		}
+		if dataStr == "" {
+			for _, k := range []string{"file_data", "data", "base64", "url"} {
+				if s, _ := mapItem[k].(string); s != "" {
+					dataStr = s
+					break
+				}
+			}
+		}
+		if dataStr == "" {
+			return Image{}, false
+		}
+		if strings.HasPrefix(dataStr, "data:") {
+			data, decMime, err := DecodeDataURL(dataStr)
+			if err != nil {
+				return Image{}, false
+			}
+			if mimeStr == "" {
+				mimeStr = decMime
+			}
+			return Image{Data: data, MIME: mimeStr, Filename: filename}, true
+		}
+		if strings.HasPrefix(dataStr, "http://") || strings.HasPrefix(dataStr, "https://") {
+			img := ImageFromURL(dataStr)
+			if mimeStr != "" {
+				img.MIME = mimeStr
+			}
+			img.Filename = filename
+			return img, true
+		}
+		decoded, err := multimodal.DecodeBase64Raw(dataStr)
+		if err != nil {
+			return Image{}, false
+		}
+		if mimeStr == "" {
+			mimeStr = multimodal.DetectMediaMime(decoded)
+		}
+		return Image{Data: decoded, MIME: mimeStr, Filename: filename}, true
 	}
 
 	return Image{}, false
+}
+
+func audioMimeFromFormat(format string) string {
+	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), ".")) {
+	case "mp3", "mpeg":
+		return "audio/mpeg"
+	case "wav", "wave":
+		return "audio/wav"
+	case "ogg", "opus":
+		return "audio/ogg"
+	case "flac":
+		return "audio/flac"
+	case "aac":
+		return "audio/aac"
+	case "m4a", "mp4":
+		return "audio/mp4"
+	case "webm":
+		return "audio/webm"
+	default:
+		return ""
+	}
 }
 
 // BuildToolChoiceInstruction returns a prompt suffix based on the tool_choice parameter.
@@ -269,7 +396,7 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 						}
 					} else if img, ok := ImageFromPart(mapItem); ok {
 						images = append(images, img)
-						textParts = append(textParts, "[Image attached]")
+						textParts = append(textParts, mediaPlaceholder(img.MIME))
 					}
 				} else if s, ok := item.(string); ok && s != "" {
 					textParts = append(textParts, s)

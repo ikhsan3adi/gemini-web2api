@@ -11,9 +11,21 @@ import (
 )
 
 type Image struct {
-	Data []byte
-	MIME string
-	URL  string // Remote URL passthrough (when data not yet fetched)
+	Data     []byte
+	MIME     string
+	Filename string
+	URL      string // Remote URL passthrough (when data not yet fetched)
+}
+
+func mediaPlaceholder(mime string) string {
+	m := strings.ToLower(strings.TrimSpace(mime))
+	if strings.HasPrefix(m, "audio/") {
+		return "[Audio attached]"
+	}
+	if strings.HasPrefix(m, "video/") {
+		return "[Video attached]"
+	}
+	return "[Image attached]"
 }
 
 func BuildToolPrompt(defs []models.GoogleFunctionDeclaration) string {
@@ -120,7 +132,7 @@ func GoogleContentsToPrompt(req models.GoogleGenerateRequest) (string, []Image, 
 				}
 				if dec, err := base64.StdEncoding.DecodeString(p.InlineData.Data); err == nil {
 					images = append(images, Image{Data: dec, MIME: mime})
-					msgParts = append(msgParts, "[Image attached]")
+					msgParts = append(msgParts, mediaPlaceholder(mime))
 				}
 			} else if p.FunctionCall != nil {
 				args := p.FunctionCall.Args

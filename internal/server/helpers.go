@@ -226,7 +226,7 @@ func (a *App) uploadImagesWith(gem *gemini.Client, tokenCache *multimodal.TokenC
 		// Detect MIME from magic bytes if not set or generic.
 		mime := img.MIME
 		if mime == "" || mime == "image/png" {
-			mime = multimodal.DetectImageMime(data)
+			mime = multimodal.DetectMediaMime(data)
 		}
 
 		ref, err := multimodal.UploadImage(requester, tokens, data, mime, cookies, authUser)
@@ -236,7 +236,11 @@ func (a *App) uploadImagesWith(gem *gemini.Client, tokenCache *multimodal.TokenC
 		if ref == "" {
 			return nil, fmt.Errorf("image %d upload returned empty reference", i)
 		}
-		fileRefs = append(fileRefs, ref)
+		filename := img.Filename
+		if filename == "" {
+			filename = multimodal.DefaultFilenameForMime(mime, i+1)
+		}
+		fileRefs = append(fileRefs, gemini.FormatFileRef(ref, filename))
 	}
 
 	if len(fileRefs) == 0 {
