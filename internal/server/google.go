@@ -66,7 +66,11 @@ func (a *App) handleGoogleGenerate(w http.ResponseWriter, r *http.Request) {
 	hasTools := len(req.Tools) > 0 && fcMode != "NONE"
 
 	prompt, images, err := format.GoogleContentsToPrompt(req)
-	if err != nil || len(prompt) == 0 {
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
+		return
+	}
+	if len(prompt) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": "empty content"}})
 		return
 	}

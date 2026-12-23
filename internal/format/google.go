@@ -1,19 +1,32 @@
 package format
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/models"
+	"github.com/ikhsan3adi/gemini-web2api/internal/multimodal"
 )
 
 type Image struct {
-	Data []byte
-	MIME string
-	URL  string // Remote URL passthrough (when data not yet fetched)
+	Data     []byte
+	MIME     string
+	Filename string
+	URL      string // Remote URL passthrough (when data not yet fetched)
+	Guessed  bool   // MIME is a guess from the URL, so the server's answer wins
+}
+
+func mediaPlaceholder(mime string) string {
+	m := strings.ToLower(strings.TrimSpace(mime))
+	if strings.HasPrefix(m, "audio/") {
+		return "[Audio attached]"
+	}
+	if strings.HasPrefix(m, "video/") {
+		return "[Video attached]"
+	}
+	return "[Image attached]"
 }
 
 func BuildToolPrompt(defs []models.GoogleFunctionDeclaration) string {
@@ -64,6 +77,19 @@ func GoogleToolChoiceInstruction(req models.GoogleGenerateRequest) string {
 	return ""
 }
 
+// unsupportedPart names an attachment field this API does not serve.
+func unsupportedPart(p models.GooglePart) string {
+	switch {
+	case p.FileData != nil:
+		return "fileData"
+	case p.InlineDataSnake != nil:
+		return "inline_data"
+	case p.FileDataSnake != nil:
+		return "file_data"
+	}
+	return ""
+}
+
 func GoogleContentsToPrompt(req models.GoogleGenerateRequest) (string, []Image, error) {
 	var parts []string
 	var images []Image
@@ -84,6 +110,12 @@ func GoogleContentsToPrompt(req models.GoogleGenerateRequest) (string, []Image, 
 	if req.SystemInstruction != nil {
 		var tParts []string
 		for _, p := range req.SystemInstruction.Parts {
+			if name := unsupportedPart(p); name != "" {
+				return "", nil, badAttachment(1, name)
+			}
+			if p.InlineData != nil {
+				return "", nil, badAttachment(1, "inlineData")
+			}
 			if p.Text != "" {
 				tParts = append(tParts, p.Text)
 			}
@@ -111,17 +143,23 @@ func GoogleContentsToPrompt(req models.GoogleGenerateRequest) (string, []Image, 
 
 		var msgParts []string
 		for _, p := range content.Parts {
+			if name := unsupportedPart(p); name != "" {
+				return "", nil, badAttachment(len(images)+1, name)
+			}
 			if p.Text != "" {
 				msgParts = append(msgParts, p.Text)
-			} else if p.InlineData != nil {
-				mime := p.InlineData.MIMEType
+			}
+			if p.InlineData != nil {
+				mime := strings.ToLower(p.InlineData.MIMEType)
 				if mime == "" {
 					mime = "image/png"
 				}
-				if dec, err := base64.StdEncoding.DecodeString(p.InlineData.Data); err == nil {
-					images = append(images, Image{Data: dec, MIME: mime})
-					msgParts = append(msgParts, "[Image attached]")
+				dec, err := multimodal.DecodeBase64Raw(p.InlineData.Data)
+				if err != nil || len(dec) == 0 {
+					return "", nil, badAttachment(len(images)+1, "inlineData")
 				}
+				images = append(images, Image{Data: dec, MIME: mime})
+				msgParts = append(msgParts, mediaPlaceholder(mime))
 			} else if p.FunctionCall != nil {
 				args := p.FunctionCall.Args
 				if args == nil {

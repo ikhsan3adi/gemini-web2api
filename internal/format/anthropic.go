@@ -129,6 +129,9 @@ func convertAnthropicMessage(role string, content any, toolNamesByID map[string]
 			}
 		case "image":
 			contentParts = append(contentParts, normalizeAnthropicImage(blk))
+		case "document":
+			// Passed on so MessagesToPrompt refuses it instead of losing it here.
+			contentParts = append(contentParts, blk)
 		case "tool_use":
 			id, _ := blk["id"].(string)
 			name, _ := blk["name"].(string)

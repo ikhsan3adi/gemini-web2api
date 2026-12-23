@@ -356,6 +356,7 @@ func (m *SessionManager) Prepare(r *http.Request, modelName string, chatReq mode
 			Messages:   delta,
 			Tools:      toolsForTurn,
 			ToolChoice: chatReq.ToolChoice,
+			Fetch:      chatReq.Fetch,
 		}
 		var err error
 		prompt, images, err = format.MessagesToPrompt(deltaReq)
@@ -533,6 +534,7 @@ func buildCompressedFullPrompt(
 			Messages:   combined,
 			Tools:      chatReq.Tools,
 			ToolChoice: chatReq.ToolChoice,
+			Fetch:      chatReq.Fetch,
 		}
 		return format.MessagesToPrompt(req)
 	}
@@ -865,6 +867,7 @@ func (a *App) poolMaxAttempts() int {
 }
 
 func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolved models.Resolved, chatReq models.OpenAIChatRequest) (string, *SessionPlan, error) {
+	chatReq.Fetch = a.attachmentFetcher()
 	releaseLock, err := a.Sessions.AcquireLock(r, resolved.Name, chatReq, a.hasActiveCookies())
 	if err != nil {
 		return "", nil, err
@@ -944,7 +947,7 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 			a.Logf("Account %s failed (%v); failing over to next healthy account", acc.Record.Label, runErr)
 			if !plan.Meta.IsZero() {
 				if _, _, _, rollErr := plan.BuildRolloverPrompt(); rollErr != nil {
-					return "", nil, runErr
+					return "", nil, rollErr
 				}
 			}
 			continue
@@ -985,17 +988,18 @@ func (a *App) runGenerateAttemptWithClient(ctx context.Context, plan *SessionPla
 		if allowReactiveRollover || !accounts.ShouldFailover(err) {
 			a.Logf("Gemini session %s triggered reactive rollover (err=%v); starting fresh session with compressed context", plan.Meta.CID, err)
 			rollPrompt, rollImgs, _, rollErr := plan.BuildRolloverPrompt()
-			if rollErr == nil {
-				rollRefs := fileRefs
-				if len(rollImgs) > 0 {
-					if uploaded, upErr := a.uploadImagesFor(acc, rollImgs); upErr == nil {
-						rollRefs = uploaded
-					}
-				}
-				effectivePrompt = rollPrompt
-				effectiveRefs = rollRefs
-				text, newMeta, err = client.GenerateWithMetaContext(ctx, rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{})
+			if rollErr != nil {
+				return "", gemini.SessionMeta{}, false, rollErr
 			}
+			rollRefs := fileRefs
+			if len(rollImgs) > 0 {
+				if uploaded, upErr := a.uploadImagesFor(acc, rollImgs); upErr == nil {
+					rollRefs = uploaded
+				}
+			}
+			effectivePrompt = rollPrompt
+			effectiveRefs = rollRefs
+			text, newMeta, err = client.GenerateWithMetaContext(ctx, rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{})
 		}
 	}
 	if err != nil {
@@ -1051,6 +1055,7 @@ func (a *App) streamWithSession(
 	onStart func(plan *SessionPlan) bool,
 	onDelta func(delta string) error,
 ) (*SessionPlan, bool, error) {
+	chatReq.Fetch = a.attachmentFetcher()
 	releaseLock, err := a.Sessions.AcquireLock(r, resolved.Name, chatReq, a.hasActiveCookies())
 	if err != nil {
 		return nil, false, err
@@ -1127,7 +1132,7 @@ func (a *App) streamWithSession(
 			a.Logf("Account %s stream failed before first byte (%v); failing over", acc.Record.Label, runErr)
 			if !plan.Meta.IsZero() {
 				if _, _, _, rollErr := plan.BuildRolloverPrompt(); rollErr != nil {
-					return plan, false, runErr
+					return plan, false, rollErr
 				}
 			}
 			continue
@@ -1192,16 +1197,17 @@ func (a *App) runStreamAttempt(
 		if allowReactiveRollover || !accounts.ShouldFailover(err) {
 			a.Logf("Gemini stream session %s triggered reactive rollover (err=%v); starting fresh session with compressed context", plan.Meta.CID, err)
 			rollPrompt, rollImgs, _, rollErr := plan.BuildRolloverPrompt()
-			if rollErr == nil {
-				rollRefs := fileRefs
-				if len(rollImgs) > 0 {
-					if uploaded, upErr := a.uploadImagesFor(acc, rollImgs); upErr == nil {
-						rollRefs = uploaded
-					}
-				}
-				fullBuf.Reset()
-				newMeta, err = client.GenerateStreamWithMetaContext(ctx, rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{}, emit)
+			if rollErr != nil {
+				return gemini.SessionMeta{}, "", false, rollErr
 			}
+			rollRefs := fileRefs
+			if len(rollImgs) > 0 {
+				if uploaded, upErr := a.uploadImagesFor(acc, rollImgs); upErr == nil {
+					rollRefs = uploaded
+				}
+			}
+			fullBuf.Reset()
+			newMeta, err = client.GenerateStreamWithMetaContext(ctx, rollPrompt, gemOpt, rollRefs, gemini.SessionMeta{}, emit)
 		}
 	}
 	if err != nil {

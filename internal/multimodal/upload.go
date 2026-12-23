@@ -2,15 +2,24 @@ package multimodal
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/gemini"
 )
+
+// MaxAttachmentBytes bounds a request body and a fetched remote attachment alike.
+const MaxAttachmentBytes = 32 << 20
+
+// ErrBadAttachment marks an attachment the client has to fix.
+var ErrBadAttachment = errors.New("bad attachment")
 
 func UploadImage(client gemini.Requester, tokens PageTokens, imgBytes []byte, mime string, cookieCache *gemini.CookieCache, authUser string) (string, error) {
 	if mime == "" {
@@ -56,9 +65,12 @@ func UploadImage(client gemini.Requester, tokens PageTokens, imgBytes []byte, mi
 
 	resp1, err := client.Do(req1)
 	if err != nil {
-		return "", fmt.Errorf("upload step 1 failed: %w", err)
+		return "", uploadTransportError("upload step 1", err)
 	}
 	defer func() { _ = resp1.Body.Close() }()
+	if err := uploadStatusError("upload step 1", resp1.StatusCode); err != nil {
+		return "", err
+	}
 
 	uploadURL := resp1.Header.Get("X-Goog-Upload-URL")
 	if uploadURL == "" {
@@ -83,13 +95,16 @@ func UploadImage(client gemini.Requester, tokens PageTokens, imgBytes []byte, mi
 
 	resp2, err := client.Do(req2)
 	if err != nil {
-		return "", fmt.Errorf("upload step 2 failed: %w", err)
+		return "", uploadTransportError("upload step 2", err)
 	}
 	defer func() { _ = resp2.Body.Close() }()
+	if err := uploadStatusError("upload step 2", resp2.StatusCode); err != nil {
+		return "", err
+	}
 
 	bodyBytes, err := io.ReadAll(resp2.Body)
 	if err != nil {
-		return "", err
+		return "", uploadTransportError("upload step 2", err)
 	}
 
 	fileRef := strings.TrimSpace(string(bodyBytes))
@@ -100,25 +115,72 @@ func UploadImage(client gemini.Requester, tokens PageTokens, imgBytes []byte, mi
 	return fileRef, nil
 }
 
-func FetchImageBytes(client gemini.Requester, imageURL string) ([]byte, error) {
+// Upstream errors let a failed upload move to the next account like a failed generate call.
+func uploadTransportError(step string, err error) error {
+	return &gemini.UpstreamError{Kind: "transport", Msg: step + " failed: " + withoutURL(err)}
+}
+
+func uploadStatusError(step string, status int) error {
+	if status == http.StatusOK {
+		return nil
+	}
+	return &gemini.UpstreamError{Status: status, Kind: "http", Msg: fmt.Sprintf("%s: upstream HTTP %d", step, status)}
+}
+
+var reQuery = regexp.MustCompile(`\?[^\s"']*`)
+
+// withoutURL describes a request error without the URL's query, which can carry a signature.
+func withoutURL(err error) string {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	return reQuery.ReplaceAllString(err.Error(), "")
+}
+
+// FetchImageBytes downloads a remote attachment and returns its bytes and the
+// server's media type, which is empty when the server does not name one.
+func FetchImageBytes(client gemini.Requester, imageURL string) ([]byte, string, error) {
 	// SSRF guard: only allow http/https schemes (parsed, not prefix-matched).
 	parsed, err := url.Parse(strings.TrimSpace(imageURL))
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return nil, fmt.Errorf("invalid image URL scheme, only http/https allowed")
+		return nil, "", fmt.Errorf("%w: invalid image URL scheme, only http/https allowed", ErrBadAttachment)
+	}
+	fail := func(reason string) ([]byte, string, error) {
+		err := fmt.Errorf("%w: %s://%s%s %s", ErrBadAttachment, parsed.Scheme, parsed.Host, parsed.EscapedPath(), reason)
+		log.Printf("Attachment fetch failed: %v", err)
+		return nil, "", err
 	}
 
-	req, err := http.NewRequest("GET", imageURL, nil)
+	req, err := http.NewRequest("GET", strings.TrimSpace(imageURL), nil)
 	if err != nil {
-		return nil, err
+		return fail("is not a valid URL")
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Printf("Image fetch failed: %v", err)
-		return nil, err
+		return fail("could not be fetched: " + withoutURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fail(fmt.Sprintf("answered HTTP %d", resp.StatusCode))
+	}
 
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, MaxAttachmentBytes+1))
+	if err != nil {
+		return fail("could not be read: " + withoutURL(err))
+	}
+	if len(data) > MaxAttachmentBytes {
+		return fail(fmt.Sprintf("is larger than %d MiB", MaxAttachmentBytes>>20))
+	}
+	if len(data) == 0 {
+		return fail("is empty")
+	}
+
+	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || mediaType == "application/octet-stream" || mediaType == "binary/octet-stream" {
+		mediaType = ""
+	}
+	return data, mediaType, nil
 }

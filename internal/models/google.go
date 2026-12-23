@@ -1,5 +1,7 @@
 package models
 
+import "encoding/json"
+
 type GoogleGenerateRequest struct {
 	Contents          []GoogleContent   `json:"contents"`
 	Tools             []GoogleTool      `json:"tools"`
@@ -17,6 +19,11 @@ type GooglePart struct {
 	InlineData       *GoogleInlineData       `json:"inlineData,omitempty"`
 	FunctionCall     *GoogleFunctionCall     `json:"functionCall,omitempty"`
 	FunctionResponse *GoogleFunctionCallResp `json:"functionResponse,omitempty"`
+
+	// Attachment spellings that are refused rather than ignored.
+	FileData        json.RawMessage `json:"fileData,omitempty"`
+	InlineDataSnake json.RawMessage `json:"inline_data,omitempty"`
+	FileDataSnake   json.RawMessage `json:"file_data,omitempty"`
 }
 
 type GoogleInlineData struct {
