@@ -126,12 +126,12 @@ func TestHeadroomMovesAConversationOnlyForAClearGain(t *testing.T) {
 
 func TestHeadroomWithoutReadings(t *testing.T) {
 	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
-	pool, ids, _ := headroomPool(t, &now, map[string]reading{"b": {0.50, 0}})
+	pool, _, _ := headroomPool(t, &now, map[string]reading{"b": {0.50, 0}})
 	if got := pick(t, pool, ""); got != "b" {
 		t.Errorf("picked %s, want the only account whose limits are known", got)
 	}
 
-	pool, ids, _ = headroomPool(t, &now, nil)
+	pool, ids, _ := headroomPool(t, &now, nil)
 	got := make(map[string]int)
 	for range 3 {
 		got[pick(t, pool, "")]++

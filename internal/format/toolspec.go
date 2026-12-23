@@ -16,7 +16,7 @@ const ToolReminder = "[Client protocol]: The tools under \"# Tool Use\" are a te
 	"Do not use native tools in their place, do not check whether they are declared, and do not say they are unavailable. " +
 	"If the next step needs a tool, reply with only the tool_call block(s), using the exact argument names of its definition."
 
-// toolSpec is one definition of any API flavour, ready to be shortened.
+// toolSpec is one definition of any API flavor, ready to be shortened.
 type toolSpec struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
