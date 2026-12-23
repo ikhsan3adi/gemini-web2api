@@ -1,9 +1,5 @@
-<!-- markdown-translator:98c7875761164611619728f4fb247380112f64bd91b293dbff77800e5552e8ce -->
+<!-- markdown-translator:1e7c96bb7fdeaf951ab60974a27c1fdbc0be28d30c198964da6a441b49ed300f -->
 # Gemini-web2api
-
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Sophomoresty/gemini-web2api/main/logo.png" width="200" alt="gemini-web2api logo">
-</p>
 
 [英语](README.md)|[中文文档](README.zh-CN.md)
 
@@ -19,7 +15,8 @@
 * **兼容 OpenAI**：直接替代`/v1/chat/completions`,`/v1/models`， 和`/v1/responses`（法典 CLI）。
 * **人择兼容**:`/v1/messages`和`/v1/messages/count_tokens`与 Claude Code 的 SSE 流式传输。
 * **浏览器 Cookie 导入**: Cookie 编辑器风格`cookie.json`被自动检测到时`cookie_file`未设置。
-* **有状态会话**：Gemini Web 线程的可选延续，具有上下文压缩和长期运行的翻转。
+* **多账户池 & 轻松管理**：使用每个帐户代理、自动故障转移/冷却、内置`/admin`Web UI、REST 管理 API 和`accounts`CLI 子命令。
+* **有状态会话**：Gemini Web 线程的可选延续，具有上下文压缩和长期运行的滚动。
 * **多式联运（视觉）**：完全支持发送图像（`image_url`/base64) 到 Gemini，使用 Scotty 可恢复上传协议本机内置图像压缩。
 * **TLS 模拟**：内置支持通过模仿 Chrome/Edge TLS 指纹来绕过 Cloudflare/WAF`tls-client`.
 * **工具调用**：全函数调用支持（OpenAI格式）。
@@ -120,7 +117,7 @@ docker run -d --name gemini-web2api -p 8081:8081 -v ./config.json:/app/config.js
 docker compose up -d
 ```
 
-> **笔记**：如果您得到空回复（`content: null`）使用 Docker 的默认桥接网络，切换到主机网络：`docker run --network host ...`或添加`network_mode: host`在您的撰写文件中。这是由 Gemini 的上游拒绝来自某些 Docker NAT IP 范围的请求造成的。
+> **笔记**：如果您得到空回复（`content: null`）使用 Docker 的默认桥接网络，切换到主机网络：`docker run --network host ...`或添加`network_mode: host`在您的撰写文件中。这是由 Gemini 的上游拒绝来自某些 Docker NAT IP 范围的请求引起的。
 
 ### 5. 在后台运行（二进制）
 
@@ -143,7 +140,7 @@ docker compose up -d
 
 ### Cherry Studio / ChatBox / 任何 OpenAI 客户端
 
-|领域|价值|
+|领域 |价值|
 | -------- | -------------------------------------------------------------------------------- |
 |基本网址 |`http://localhost:8081/v1`|
 | API 密钥 |任何`api_keys`价值来自`config.json`;如果没有配置的话，什么都可以|
@@ -218,7 +215,7 @@ gemini
 
 |型号|等级 |描述 |输出|
 | -------------------------------------------------- | ----------- | ---------------------------------------------------------- | ---------------- |
-|`gemini-4-carbon`|超|长视野主体推理（前沿）|**~20k+ 字符**|
+|`gemini-4-carbon`|超|长视野主体推理（前沿） |**~20k+ 字符**|
 |`carbon`,`gemini-carbon`|超| Gemini-4-carbon 的别名 |**~20k+ 字符**|
 |`gemini-4-neon`|专业/超|前沿推理与复杂编码 |**~20k+ 字符**|
 |`neon`,`gemini-neon`|专业/超| Gemini-4-neon 的别名 |**~20k+ 字符**|
@@ -228,7 +225,7 @@ gemini
 |`helium`|免费|双子座氦的别名 |约 12k 个字符 |
 |`gemini-4-hydrogen`,`hydrogen`|免费|双子座氦的传统名称 |约 12k 个字符 |
 |`gemini-3.8-flash`,`gemini-3.7-flash`|免费|传统的日常老虎机（现在提供氦气）|约 12k 个字符 |
-|`gemini-3.6-flash`|免费|默认后备模型（由 Helium 提供） |约 12k 个字符 |
+|`gemini-3.6-flash`|免费|默认后备模型（由 Helium 提供）|约 12k 个字符 |
 |`gemini-3.5-flash`|免费| gemini-3.6-flash 的别名 |约 12k 个字符 |
 |`gemini-3.1-pro`|专业| Legacy Pro 老虎机（现在在 Pro 上提供 Neon）|约 12k 个字符 |
 |`gemini-3.5-flash-thinking`|免费|延伸思维，最长产出 |**约 20,000 个字符**|
@@ -238,7 +235,7 @@ gemini
 
 启动时从您的帐户名册中发现的模型（例如上面未列出的新 Gemini 变体）会自动注册并显示在`/v1/models`;看[动态模型注册](#dynamic-model-registration).
 
-Gemini 4 模型通过网络应用程序的层级槽进行路由：氦气（以前称为氢）映射到日常/快速槽，霓虹灯映射到专业槽，碳映射到顶级槽。在没有所需订阅的帐户上，上游可能会将请求路由到该插槽上可用的下一个模型（例如，Carbon 票证在非 Ultra 帐户上解析为 Auto）。已登录的 Neon 和 Carbon 请求携带防挂起负载槽 (`inner[49]`）这样它们就不会再停滞直到请求超时。该值默认为`0`并重试一次`no_hang_slot_fallback`(`40`）当上游拒绝它时`BardErrorInfo 1061`。因为上游仅尊重临时聊天请求的插槽，Neon、Carbon 和`gemini-3.1-pro`请求始终作为临时聊天发送，不会保存到 Gemini 历史记录中。
+Gemini 4 模型通过网络应用程序的层级槽进行路由：氦气（以前称为氢）映射到日常/快速槽，霓虹灯映射到专业槽，碳映射到顶级槽。在没有所需订阅的帐户上，上游可能会将请求路由到该插槽上可用的下一个模型（例如，Carbon 票证在非 Ultra 帐户上解析为 Auto）。已登录的 Neon 和 Carbon 请求携带防挂起负载槽 (`inner[49]`）这样它们就不会再停滞直到请求超时。该值默认为`40`，哪些个人账户需要（与`0`上游默默地回答 3.5 Flash-Lite)，并重试一次`no_hang_slot_fallback`(`0`，对于工作区帐户）当上游拒绝它时`BardErrorInfo 1061`。如果 Flash-Lite 仍应答指定模型，则请求将失败并移至下一个帐户。因为上游仅尊重临时聊天请求的插槽，Neon、Carbon 和`gemini-3.1-pro`请求始终作为临时聊天发送，并且不会保存到 Gemini 历史记录中。
 
 ### 思考深度
 
@@ -250,6 +247,8 @@ gemini-4-argon@think=2              # Medium
 gemini-4-argon@think=4              # Low (default for standard models)
 ```
 
+`reasoning_effort`在`/v1/chat/completions`和`reasoning.effort`在`/v1/responses`设置相同的级别：`low`下面是低，`medium`是中等，`high`以上为高。一个`@think`后缀胜过两者。
+
 ### 模型检查头
 
 每个 API 响应（JSON 和流式 SSE）都包含指示实际模型路由的 HTTP 响应标头：
@@ -257,7 +256,7 @@ gemini-4-argon@think=4              # Low (default for standard models)
 * `X-Resolved-Model`：实际路由到的后端模型标识符（例如`gemini-4-neon`).
 * `X-Model-Fallback: true`：每当请求未映射的模型并回退到默认模型时都包含在内。
 
-## 高级功能（独家）
+## 高级功能
 
 ### 1.动态模型发现和上游路由头
 
@@ -265,7 +264,7 @@ gemini-4-argon@think=4              # Low (default for standard models)
 
 #### 动态模型注册
 
-发现的模型也会自动注册为从其上游标签派生的 API 模型名称：名册条目显示为`4 Hydrogen`变成`gemini-4-hydrogen`（也可称为`4-hydrogen`），而较新的描述性名册则回落到类别标签，所以`Helium`变成`gemini-helium`。这些名字列出来了`/v1/models`和`/v1beta/models`并且无需更改代码即可在请求中使用，因此新推出的变体一旦出现在您的帐户名册中即可发挥作用。
+发现的模型也会自动注册为从其上游标签派生的 API 模型名称：名册条目显示为`4 Hydrogen`变成`gemini-4-hydrogen`（也可称为`4-hydrogen`），而较新的描述性名册则回落到类别标签，因此`Helium`变成`gemini-helium`。一旦确定了名单，`/v1/models`和`/v1beta/models`仅列出其提供的型号，每个型号一次；上表中的每个名称仍然可以在请求中使用。发现的名称可在请求中使用，无需更改代码，因此新推出的变体一旦出现在您的帐户名册中即可发挥作用。
 
 * 静态条目（上表）始终优先于已发现的同名条目。
 * 如果静态模型的上游路由票证发生轮换，则具有相同显示标签的名册条目将自动用于路由标头。
@@ -298,7 +297,56 @@ gemini-4-argon@think=4              # Low (default for standard models)
 * 自动匹配需要调用者凭证（`Authorization`,`x-api-key`,`x-goog-api-key`， 或者`?key=`），并且密钥的范围仅限于该凭证，因此单独的调用者永远不会共享线程。没有凭证的请求保持无状态。
 * 调整行为`max_context_tokens`,`keep_recent_messages`,`session_rollover_ratio`,`compress_threshold_ratio`,`session_ttl_sec`， 和`max_sessions`.
 
-## 可选：Pro / Ultra 型号的 Cookie
+### 5. 多账户池和轻松的账户管理
+
+每个帐户运行多个 Gemini 帐户池`auth_user`和`proxy`设置，自动故障转移以及上游错误的指数冷却（`429`,`302`,`401/403`,`5xx`）和拒绝（`BardErrorInfo`）和会话亲和性（有状态对话保持固定在其帐户上，如果该帐户被禁用或冷却，则可以干净地滚动）。
+
+现有单一账户`cookie.json`匿名设置将继续保持不变。
+
+#### 网络管理用户界面（`/admin`)
+
+启用嵌入式单二进制管理 UI 来添加、拖放导入、测试、启用/禁用或轮换 cookie，而无需重新启动服务器：
+
+```bash
+# Localhost-only (127.0.0.1 / ::1)
+./gemini-web2api --admin
+
+# Remote access protected by a token (also accepts GEMINI_WEB2API_ADMIN_TOKEN)
+./gemini-web2api --admin-token "your-secret-admin-token"
+```
+
+打开`http://localhost:8081/admin`。存储的帐户自动保存到`accounts.json`(`0600`权限）和原始 cookie 值永远不会由读取端点返回。
+
+仅环回模式读取`r.RemoteAddr`，因此当反向代理转发到同一主机时，它无法看到真正的客户端：每个请求都会看起来是本地的，并且管理 API 会在没有令牌的情况下进行应答。放`admin_token`（或者`GEMINI_WEB2API_ADMIN_TOKEN`）每当代理位于服务前面时。
+
+#### CLI 子命令
+
+```bash
+# Add an account from a Cookie-Editor export or raw Cookie header
+./gemini-web2api accounts add --label main-pro --cookie-file ./cookie.json --auth-user 0
+
+# Import a folder of *.json cookie files at once (labels derived from filenames)
+./gemini-web2api accounts import ./cookies/
+
+# List, test, toggle, or remove accounts
+./gemini-web2api accounts list
+./gemini-web2api accounts test
+./gemini-web2api accounts disable main-pro
+./gemini-web2api accounts enable main-pro
+./gemini-web2api accounts remove main-pro
+```
+
+#### 管理 REST API
+
+启用管理后，这些端点接受`Authorization: Bearer <admin_token>`或者`X-Admin-Token: <admin_token>`（或环回请求时`admin_token`为空）：
+
+* `GET /admin/api/pool`,`PUT /admin/api/pool`(`strategy`:`round_robin`,`least_used`,`failover`,`most_headroom`).`most_headroom`从其使用页面读取每个帐户的五小时和每周限制，并选择剩余最多的一个。
+* `GET /admin/api/accounts`,`POST /admin/api/accounts`
+* `PUT|PATCH /admin/api/accounts/{id}`,`DELETE /admin/api/accounts/{id}`
+* `POST /admin/api/accounts/{id}/test`,`POST /admin/api/accounts/{id}/reset`
+* `POST /admin/api/cookies/sync`— 更新插入帐户`label`(`{"label":"...","cookie":"...","auth_user":"0"}`) 用于自动浏览器 cookie 刷新脚本。
+
+## 适用于 Pro / Ultra 型号的 Cookie
 
 匿名访问涵盖免费层插槽（`gemini-helium`和旧版 Flash/Lite），目前解析为 Gemini Helium。`gemini-4-argon`需要**谷歌人工智能专业版**,`gemini-4-neon`需要**专业/超**， 和`gemini-4-carbon`需要**极端主义者**。如果没有授权 cookie，请求仍然会成功，但每个层槽都会解析为帐户上可用的最佳模型。
 
@@ -331,7 +379,7 @@ SID=your_sid; HSID=your_hsid; SSID=your_ssid; APISID=your_apisid; SAPISID=your_s
 
 ### 经过身份验证的帐户路径和 XSRF 令牌
 
-配置cookie后，服务器会获取当前的cookie`bl`和`SNlM0e`来自登录的 XSRF 令牌`/app`页面，并在上游 HTTP 400 或 405 后刷新一次。显式值`config.json`被用作起点。
+配置cookie后，服务器会获取当前的`bl`和`SNlM0e`来自登录的 XSRF 令牌`/app`页面，并在上游 HTTP 400 或 405 后刷新一次。显式值`config.json`被用作起点。
 
 如果登录的 Gemini 页面 URL 包含帐户索引，例如：
 

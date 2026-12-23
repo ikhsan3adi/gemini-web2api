@@ -25,5 +25,7 @@ gemini-web2api
 
 # Auth credentials
 gemini-auth.json
+config.json
+accounts.json
 
 .ignore/

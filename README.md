@@ -1,9 +1,5 @@
 # gemini-web2api
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Sophomoresty/gemini-web2api/main/logo.png" width="200" alt="gemini-web2api logo">
-</p>
-
 [English](README.md) | [中文文档](README.zh-CN.md)
 
 [![CI](https://github.com/ikhsan3adi/gemini-web2api/actions/workflows/ci.yml/badge.svg)](https://github.com/ikhsan3adi/gemini-web2api/actions/workflows/ci.yml)
@@ -258,7 +254,7 @@ Every API response (both JSON and streaming SSE) includes HTTP response headers 
 - `X-Resolved-Model`: The backend model identifier actually routed to (e.g. `gemini-4-neon`).
 - `X-Model-Fallback: true`: Included whenever an unmapped model was requested and fell back to the default model.
 
-## Advanced Features (Go Exclusive)
+## Advanced Features
 
 ### 1. Dynamic Model Discovery & Upstream Routing Headers
 
@@ -348,7 +344,7 @@ When admin is enabled, these endpoints accept `Authorization: Bearer <admin_toke
 - `POST /admin/api/accounts/{id}/test`, `POST /admin/api/accounts/{id}/reset`
 - `POST /admin/api/cookies/sync` — upsert an account by `label` (`{"label":"...","cookie":"...","auth_user":"0"}`) for automated browser cookie refresh scripts.
 
-## Optional: Cookie for Pro / Ultra Models
+## Cookie for Pro / Ultra Models
 
 Anonymous access covers the free-tier slots (`gemini-helium` and legacy Flash/Lite), which currently resolve to Gemini Helium. `gemini-4-argon` requires **Google AI Pro**, `gemini-4-neon` requires **Pro / Ultra**, and `gemini-4-carbon` requires **Ultra**. Without an entitled cookie, requests still succeed but each tier slot resolves to the best model available on the account.
 
