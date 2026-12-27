@@ -4,165 +4,143 @@
 
 [![CI](https://github.com/ikhsan3adi/gemini-web2api/actions/workflows/ci.yml/badge.svg)](https://github.com/ikhsan3adi/gemini-web2api/actions/workflows/ci.yml)
 
-High-performance Go proxy converting Google Gemini's web interface into OpenAI-compatible and Anthropic Messages APIs. Zero cost, cross-platform, single static binary.
+Go proxy that turns the Gemini web interface into OpenAI-compatible, Anthropic Messages and Google native APIs. Single static binary, no database.
 
-This is a complete Go rewrite of the original [Python gemini-web2api](https://github.com/Sophomoresty/gemini-web2api). It features massive concurrency throughput, minimal memory footprint, and enhanced capabilities such as **TLS Impersonation** for WAF bypass.
+This is a Go rewrite of the original [Python gemini-web2api](https://github.com/Sophomoresty/gemini-web2api). It adds a multi-account pool, optional TLS impersonation, and a built-in admin UI.
 
 ## Key Features
 
-- **Optional API Keys**: No auth when `api_keys` is empty, OpenAI-style Bearer auth when configured.
-- **OpenAI Compatible**: Drop-in replacement for `/v1/chat/completions`, `/v1/models`, and `/v1/responses` (Codex CLI).
-- **Anthropic Compatible**: `/v1/messages` and `/v1/messages/count_tokens` with SSE streaming for Claude Code 🔥.
-- **Browser Cookie Import**: Cookie-Editor style `cookie.json` is detected automatically when `cookie_file` is unset.
-- **Multi-Account Pool & Easy Management**: Manage multiple Gemini accounts with per-account proxies, automatic failover/cooldown, a built-in `/admin` Web UI, REST Admin API, and `accounts` CLI subcommands.
-- **Stateful Sessions**: Optional continuation of Gemini Web threads with context compression and rollover for long runs.
-- **Multimodal (Vision)**: Fully supports sending images (`image_url` / base64) to Gemini using Scotty Resumable Upload protocol natively with built-in image compression.
-- **TLS Impersonation**: Built-in support to bypass Cloudflare/WAF by mimicking Chrome/Edge TLS fingerprints using `tls-client`.
-- **Tool Calling**: Full function calling support (OpenAI format).
-- **Multiple Models**: Gemini Helium, Neon, Carbon and Argon, plus legacy Flash, Thinking, Pro, Auto, and Lite models. Models available on your account roster are auto-registered at startup.
-- **Thinking Depth**: Adjustable reasoning via `@think=N` suffix (0=deepest, 4=shallowest).
-- **Web Search**: Built-in internet access (Gemini's native search).
-- **High Performance**: Pure Go static binary with high concurrent SSE streaming throughput and minimal memory footprint.
-- **Cross-Platform**: Zero runtime dependencies, single static binary.
-- **Codex CLI**: Responses API (`/v1/responses`) for OpenAI Codex integration.
-- **Gemini CLI**: Google native API (`/v1beta/models`) for Gemini CLI compatibility.
+- OpenAI-compatible `/v1/chat/completions`, `/v1/models` and `/v1/responses` (Codex CLI).
+- Anthropic-compatible `/v1/messages` and `/v1/messages/count_tokens` with SSE streaming (Claude Code).
+- Google-native `/v1beta/models` with `generateContent` and `streamGenerateContent` (Gemini CLI).
+- Multi-account pool with per-account cookies, proxies and `auth_user`, failover with cooldown, a `/admin` web UI, a REST admin API and `accounts` CLI subcommands.
+- Stateful sessions that continue Gemini web threads, with context compression and rollover, on the OpenAI and Anthropic APIs.
+- Images, audio and files as base64 data URLs or remote URLs.
+- Optional TLS impersonation of Chrome, Firefox or Safari.
+- Function calling, [emulated through the prompt](#tool-calling-is-emulated).
+- Gemini Helium, Neon, Carbon and Argon, plus older model names. Models on your account roster are registered at startup.
+- Thinking depth through an `@think=N` suffix (0 is deepest, 4 is shallowest) or `reasoning_effort`.
+- Optional API keys: an empty `api_keys` list means no authentication.
+
+## Endpoints
+
+| Method | Path                                           | Notes                                |
+| ------ | ---------------------------------------------- | ------------------------------------ |
+| GET    | `/`                                            | Health check, version and model list |
+| GET    | `/v1/models`                                   | OpenAI model list                    |
+| POST   | `/v1/chat/completions`                         | OpenAI chat, JSON or SSE             |
+| POST   | `/v1/responses`                                | OpenAI Responses API (Codex CLI)     |
+| POST   | `/v1/messages`                                 | Anthropic Messages                   |
+| POST   | `/v1/messages/count_tokens`                    | Character-based token estimate       |
+| GET    | `/v1beta/models`                               | Google model list                    |
+| POST   | `/v1beta/models/{model}:generateContent`       | Google non-streaming                 |
+| POST   | `/v1beta/models/{model}:streamGenerateContent` | Google SSE                           |
+
+`GET /` answers `{"status":"ok","version":"...","models":[...]}` and needs no API key. Every path under `/v1`, including `/v1beta`, requires a key when `api_keys` is set.
 
 ## Quick Start
 
-### 1. Download Pre-built Binary (Recommended)
+### 1. Download a release binary
 
-Download the pre-compiled binary for your OS (Linux, macOS, Windows) from the [Releases](https://github.com/ikhsan3adi/gemini-web2api/releases) page:
-
-**Linux / macOS:**
+Releases ship for Linux, macOS and Windows on `amd64` and `arm64`, as `.tar.gz` archives (`.zip` on Windows). Extract the archive, then run the binary:
 
 ```bash
+tar -xzf gemini-web2api_<version>_linux_amd64.tar.gz
 chmod +x gemini-web2api
 ./gemini-web2api --port 8081
 ```
 
-**Windows (PowerShell / Command Prompt):**
+**Windows (PowerShell):**
 
 ```powershell
+Expand-Archive gemini-web2api_<version>_windows_amd64.zip -DestinationPath .
 .\gemini-web2api.exe --port 8081
 ```
 
-### 2. Install via Go Toolchain
+### 2. Install with the Go toolchain
 
-If you have Go 1.26+ installed on your system:
+Requires Go 1.26 or newer:
 
 ```bash
 go install github.com/ikhsan3adi/gemini-web2api@latest
-```
-
-This compiles and places the binary directly into your `$GOPATH/bin` (or `%USERPROFILE%\go\bin`). Run it from anywhere:
-
-```bash
 gemini-web2api --port 8081
 ```
 
-### 3. Build from Source
+The binary lands in `$GOPATH/bin` (`%USERPROFILE%\go\bin` on Windows).
 
-Prerequisites: Go 1.26+
+### 3. Build from source
 
 ```bash
 git clone https://github.com/ikhsan3adi/gemini-web2api.git
 cd gemini-web2api
-```
-
-After building, run the executable:
-
-**Linux / macOS:**
-
-```bash
-go build -o gemini-web2api .
+CGO_ENABLED=0 go build -o gemini-web2api .
 ./gemini-web2api --port 8081
 ```
 
-**Windows (PowerShell / Command Prompt):**
-
-```powershell
-go build -o gemini-web2api.exe .
-.\gemini-web2api.exe --port 8081
-```
-
-Server starts at `http://localhost:8081/v1`.
-
-### 4. Run via Docker
-
-Before running via Docker, copy the example config file:
+### 4. Docker
 
 ```bash
 cp config.example.json config.json
+# change api_keys in config.json first: the example value is public
+docker run -d --name gemini-web2api -p 8081:8081 \
+  -v ./config.json:/app/config.json \
+  -v gemini-data:/app/data \
+  ghcr.io/ikhsan3adi/gemini-web2api:latest
 ```
 
-For cookie authentication, export your browser cookies to `cookie.json` (see [How to get cookies](#how-to-get-cookies)) and add `-v ./cookie.json:/app/cookie.json:ro` to the commands below. Docker Compose mounts it automatically.
+The image is `FROM scratch`, so `config.json` and `cookie.json` must be mounted at `/app`. Mount a directory and point `accounts_file` at it (for example `/app/data/accounts.json`) if you want accounts to survive `docker rm`. The published image is built for one platform only, see [Docker image is single-platform](#7-docker-image-is-single-platform).
 
-#### Option A: Run pre-built GHCR Image (No git clone needed)
+`docker-compose.yml` in the repository builds the image locally and mounts `config.json` and `cookie.json`.
 
-```bash
-docker run -d --name gemini-web2api -p 8081:8081 ghcr.io/ikhsan3adi/gemini-web2api:latest
-```
+### 5. Run in the background
 
-#### Option B: Build and run locally
-
-```bash
-docker build -t gemini-web2api .
-docker run -d --name gemini-web2api -p 8081:8081 -v ./config.json:/app/config.json gemini-web2api
-```
-
-#### Option C: Docker Compose
-
-```bash
-docker compose up -d
-```
-
-> **Note**: If you get empty responses (`content: null`) with Docker's default bridge network, switch to host networking: `docker run --network host ...` or add `network_mode: host` in your compose file. This is caused by Gemini's upstream rejecting requests from certain Docker NAT IP ranges.
-
-### 5. Run in the Background (Binary)
-
-The binary can detach itself, so no terminal, systemd unit, or `nohup` is required:
+The binary detaches itself, so no terminal, systemd unit or `nohup` is needed:
 
 ```bash
 ./gemini-web2api --port 8081 --background   # or -d
+./gemini-web2api --status
+./gemini-web2api --stop
 ```
 
-It waits until the child has bound its port before reporting success, so a bad config or an occupied port fails with a non-zero exit instead of leaving a dead daemon behind. Logs go to `~/.config/gemini-web2api/gemini-web2api.log` by default.
-
-```bash
-./gemini-web2api --status    # Running (pid ...) / Not running
-./gemini-web2api --stop      # SIGTERM, graceful shutdown
-```
-
-Override the paths with `--pid-file` and `--log-file`, or move both defaults elsewhere with `GEMINI_WEB2API_STATE_DIR`. The pid file is locked while the server runs, so a stale file left by a crash is reported as `Not running` and cleaned up rather than trusted. Starting twice is refused while the lock is held. Background mode is not available on Windows; use a service manager or scheduled task there.
+It waits for the child to bind its port before reporting success, so a busy port exits non-zero instead of leaving a dead daemon. A config file that fails to parse does not: the server starts with defaults and only logs a warning (see [problem 1](#1-a-typo-in-configjson-starts-the-server-without-an-api-key)). Logs go to `~/.config/gemini-web2api/gemini-web2api.log` and the pid file to `~/.config/gemini-web2api/gemini-web2api.pid`; both move with `GEMINI_WEB2API_STATE_DIR` or `--log-file` / `--pid-file`. A stale pid file left by a crash reports `Not running` and is cleaned up. Background mode is not available on Windows.
 
 ## Client Configuration
 
-### Cherry Studio / ChatBox / any OpenAI client
+The examples use the model `gemini-helium` and the key `sk-your-key`. Replace the key with one of your `api_keys`.
 
-| Field    | Value                                                               |
-| -------- | ------------------------------------------------------------------- |
-| Base URL | `http://localhost:8081/v1`                                          |
-| API Key  | any `api_keys` value from `config.json`; anything if not configured |
-| Model    | `gemini-4-hydrogen`                                                 |
+| Client                                     | API                    | Tested version |
+| ------------------------------------------ | ---------------------- | -------------- |
+| Claude Code                                | `/v1/messages`         | 2.1.354        |
+| Codex CLI                                  | `/v1/responses`        | 0.180.0        |
+| Gemini CLI                                 | `/v1beta`              | 0.74.1         |
+| OpenCode                                   | `/v1/chat/completions` | 2.6.7          |
+| Cline, Kilo Code, Aider, Zed, Hermes Agent | `/v1/chat/completions` | not tested     |
+| Antigravity CLI                            | `/v1beta`              | not tested     |
+
+A tested version passed one task on 27 December 2026, without cookies, on `gemini-helium`: the agent read a file with its own tool and reported what was in it. Longer sessions and signed-in accounts were not tested. Every agent depends on [emulated tool calling](#tool-calling-is-emulated).
+
+### Any OpenAI client (Cherry Studio, ChatBox, and others)
+
+| Field    | Value                                                      |
+| -------- | ---------------------------------------------------------- |
+| Base URL | `http://localhost:8081/v1`                                 |
+| API key  | any value from `api_keys`; anything when the list is empty |
+| Model    | `gemini-helium`, or any name from `/v1/models`             |
 
 ### curl
-
-#### bash / macOS / Linux
 
 ```bash
 curl http://localhost:8081/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer sk-your-key" \
-  -d '{"model":"gemini-4-hydrogen","messages":[{"role":"user","content":"Hello!"}]}'
+  -d '{"model":"gemini-helium","messages":[{"role":"user","content":"Hello!"}]}'
 ```
-
-#### PowerShell (Windows)
 
 ```powershell
-curl.exe --% http://127.0.0.1:8081/v1/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer sk-your-key" -d "{\"model\":\"gemini-4-hydrogen\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello!\"}]}"
+curl.exe --% http://127.0.0.1:8081/v1/chat/completions -H "Content-Type: application/json" -H "Authorization: Bearer sk-your-key" -d "{\"model\":\"gemini-helium\",\"messages\":[{\"role\":\"user\",\"content\":\"Hello!\"}]}"
 ```
 
-> Note: On Windows PowerShell, use `curl.exe` and `--%` so PowerShell does not reinterpret JSON quoting or curl options.
+On Windows PowerShell use `curl.exe` with `--%`, otherwise PowerShell rewrites the JSON quoting.
 
 ### OpenAI Python SDK
 
@@ -170,7 +148,7 @@ curl.exe --% http://127.0.0.1:8081/v1/chat/completions -H "Content-Type: applica
 from openai import OpenAI
 client = OpenAI(base_url="http://localhost:8081/v1", api_key="sk-your-key")
 resp = client.chat.completions.create(
-    model="gemini-4-hydrogen",
+    model="gemini-helium",
     messages=[{"role": "user", "content": "Explain quantum computing"}]
 )
 print(resp.choices[0].message.content)
@@ -181,152 +159,271 @@ print(resp.choices[0].message.content)
 ```bash
 export ANTHROPIC_BASE_URL=http://localhost:8081
 export ANTHROPIC_API_KEY=sk-your-key
-export ANTHROPIC_MODEL=gemini-4-hydrogen
+export ANTHROPIC_MODEL=gemini-helium
+export ANTHROPIC_DEFAULT_HAIKU_MODEL=gemini-helium   # background tasks
 claude
 ```
 
-Supports Anthropic Messages endpoints:
+Claude Code says it does not recognize `gemini-helium`. Requests still work.
 
-- `POST /v1/messages`: non-streaming JSON and streaming SSE (`message_start`, `content_block_*`, `message_delta`, `message_stop`)
-- `POST /v1/messages/count_tokens`: returns character-based token estimates (`len(prompt) / 4`)
+`POST /v1/messages` serves both non-streaming JSON and SSE (`message_start`, `content_block_*`, `message_delta`, `message_stop`). `POST /v1/messages/count_tokens` estimates tokens as `len(prompt) / 4`.
 
-With cookies and `session_enabled: true`, multi-turn Claude Code requests continue the same Gemini Web thread. See [Stateful Sessions](#4-stateful-sessions).
+With cookies and `session_enabled` (on by default), multi-turn Claude Code requests continue the same Gemini thread. See [Stateful Sessions](#4-stateful-sessions).
 
-> **Note**: When `stream: true` is sent with tool definitions enabled (`tool_choice != "none"`), the server buffers the upstream response to parse `tool_call` blocks before emitting Anthropic SSE events rather than streaming raw tokens live.
+When `stream: true` is sent with tools enabled (`tool_choice != "none"`), the server buffers the upstream answer to parse tool calls, then emits the Anthropic events. Only tool-free streams are forwarded live.
 
-### Gemini CLI
+### Codex CLI (Responses API)
 
-```bash
-export GEMINI_API_KEY=none
-export GOOGLE_GEMINI_BASE_URL=http://localhost:8081
-gemini
+Codex CLI talks to `/v1/responses`. Add a provider to `~/.codex/config.toml`:
+
+```toml
+model = "gemini-helium"
+model_provider = "gemini-web2api"
+
+[model_providers.gemini-web2api]
+name = "gemini-web2api"
+base_url = "http://localhost:8081/v1"
+env_key = "GEMINI_WEB2API_KEY"
+wire_api = "responses"
 ```
 
-Supports Google native API endpoints:
+```bash
+export GEMINI_WEB2API_KEY=sk-your-key
+codex
+```
 
-- `GET /v1beta/models`: list models
-- `POST /v1beta/models/{model}:generateContent`: non-streaming
-- `POST /v1beta/models/{model}:streamGenerateContent`: streaming (SSE)
+`env_key` names the environment variable Codex reads for the API key, so its name is yours to choose. Set `base_url` to the host where the proxy runs when Codex is not on the same machine.
+
+Codex warns that it has no metadata for `gemini-helium`. Its shell tool works. Web search, sub-agents and custom (freeform) tools do not, because the proxy handles function tools only.
+
+### Gemini CLI (Google native API)
+
+Since 18 June 2026, Gemini CLI no longer serves free, Google AI Pro or Ultra sign-ins. API key mode still works, and this proxy uses that mode. Select it in `~/.gemini/settings.json` (add the entry if the file already exists):
+
+```json
+{ "security": { "auth": { "selectedType": "gemini-api-key" } } }
+```
+
+```bash
+export GEMINI_API_KEY=sk-your-key   # any value if api_keys is empty
+export GOOGLE_GEMINI_BASE_URL=http://localhost:8081
+gemini -m gemini-helium
+```
+
+Without that setting, a headless run stops with `Invalid auth method selected.` A headless run in a directory you have not trusted also needs `--skip-trust`.
+
+### Antigravity CLI
+
+Antigravity CLI is Google's successor to Gemini CLI. Following [its documentation](https://antigravity.google/docs/install/), add `"modelProvider": "gemini"` to `~/.gemini/antigravity-cli/settings.json`, then:
+
+```bash
+export GEMINI_API_KEY=sk-your-key
+export GOOGLE_GEMINI_BASE_URL=http://localhost:8081
+agy
+```
+
+Gemini CLI and Antigravity CLI use `/v1beta`, which has two gaps. It reads tool arguments from `parameters` only, while Gemini CLI sends `parametersJsonSchema`, so the model sees each tool's name and description without its argument schema. `countTokens` is not implemented and returns `404`.
+
+### OpenCode
+
+Add the provider to `~/.config/opencode/opencode.jsonc`. This is the OpenCode 2.x format; 1.x uses different keys.
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "providers": {
+    "gemini-web2api": {
+      "name": "gemini-web2api",
+      "env": ["GEMINI_WEB2API_KEY"],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://localhost:8081/v1" },
+      "models": { "gemini-helium": { "name": "Gemini Helium" } }
+    }
+  }
+}
+```
+
+```bash
+export GEMINI_WEB2API_KEY=sk-your-key
+opencode run -m gemini-web2api/gemini-helium "Summarize README.md"
+```
+
+### Other agents (not tested)
+
+These settings follow each project's documentation.
+
+Cline: set API Provider to `OpenAI Compatible`, Base URL to `http://localhost:8081/v1`, then fill in API Key and the model ID `gemini-helium`.
+
+Kilo Code: open Settings, then Providers, then Custom provider. Set Provider API to `OpenAI Compatible` and Base URL to `http://localhost:8081/v1`, then add the API key and model.
+
+Aider:
+
+```bash
+export OPENAI_API_BASE=http://localhost:8081/v1
+export OPENAI_API_KEY=sk-your-key
+aider --model openai/gemini-helium
+```
+
+Zed reads the key from `GEMINI_WEB2API_API_KEY`, or you can enter it in the provider settings. In `settings.json`:
+
+```json
+{
+  "language_models": {
+    "openai_compatible": {
+      "gemini-web2api": {
+        "api_url": "http://localhost:8081/v1",
+        "available_models": [
+          { "name": "gemini-helium", "display_name": "Gemini Helium", "max_tokens": 128000 }
+        ]
+      }
+    }
+  }
+}
+```
+
+Hermes Agent: run `hermes model`, choose the custom endpoint option, then enter the base URL, key and model.
+
+Cursor has no setup here. Community reports say Cursor sends custom endpoint requests from its own servers, so a `localhost` base URL does not work.
+
+### Ignored request fields
+
+Only a small part of each request schema is read. Everything else is parsed and dropped, because the proxy builds a web prompt instead of calling a model API:
+
+- OpenAI chat: `model`, `messages`, `stream`, `tools`, `tool_choice`, `reasoning_effort`.
+- OpenAI Responses: `model`, `input`, `instructions`, `tools`, `tool_choice`, `stream`, `reasoning.effort`.
+- Anthropic: `model`, `messages`, `system`, `max_tokens` (accepted, not used), `stream`, `tools`, `tool_choice`.
+- Google: `contents`, `tools`, `toolConfig`, `systemInstruction`.
+
+Ignored fields include `temperature`, `top_p`, `top_k`, `stop`, `seed`, `n`, `presence_penalty`, `frequency_penalty`, `max_tokens`, `max_completion_tokens`, `response_format`, `logprobs`, `parallel_tool_calls` and `generationConfig`. Asking for JSON mode or a token limit has no effect. Put formatting instructions in the prompt instead.
+
+### Tool calling is emulated
+
+Gemini's web endpoint has no tool protocol. The proxy appends a tool description and a `tool_call` block format to the prompt, then parses fenced blocks, plain JSON objects or arrays out of the answer. Consequences:
+
+- The model can answer in prose instead of calling a tool, and the proxy may retry with a corrective prompt (extra upstream calls). In tests with a short prompt and one tool, `gemini-helium` without cookies often replied that it has no such tool. The agents' longer prompts did get tool calls.
+- Gemini may answer with its own abilities, such as a weather lookup, instead of calling your tool.
+- `tool_choice: "none"` turns tool parsing off. `"required"` and a named tool are only requested in the prompt, so the model can ignore them.
+- Tool arguments are whatever the model emitted; malformed JSON is dropped rather than fixed.
 
 ## Available Models
 
-Ordered from the strongest/newest frontier models down to lightweight and legacy aliases.
+| Model             | Also accepted             | Tier        | Description                          |
+| ----------------- | ------------------------- | ----------- | ------------------------------------ |
+| `gemini-4-carbon` | `carbon`, `gemini-carbon` | Ultra       | Long-horizon agentic reasoning       |
+| `gemini-4-neon`   | `neon`, `gemini-neon`     | Pro / Ultra | Deeper analysis and coding           |
+| `gemini-4-argon`  | `argon`, `gemini-4`       | Pro         | Frontier reasoning for complex tasks |
+| `gemini-helium`   | `helium`                  | Free        | Everyday help and agentic workflows  |
 
-| Model                                  | Tier        | Description                                    | Output          |
-| -------------------------------------- | ----------- | ---------------------------------------------- | --------------- |
-| `gemini-4-carbon`                      | Ultra       | Long-horizon agentic reasoning (frontier)      | **~20k+ chars** |
-| `carbon`, `gemini-carbon`              | Ultra       | Aliases for gemini-4-carbon                    | **~20k+ chars** |
-| `gemini-4-neon`                        | Pro / Ultra | Frontier reasoning and complex coding          | **~20k+ chars** |
-| `neon`, `gemini-neon`                  | Pro / Ultra | Aliases for gemini-4-neon                      | **~20k+ chars** |
-| `gemini-4-argon`                       | Pro         | Efficient frontier reasoning for complex tasks | **~20k+ chars** |
-| `argon`, `gemini-4`                    | Pro         | Aliases for gemini-4-argon                     | **~20k+ chars** |
-| `gemini-helium`                        | Free        | Everyday help and agentic workflows            | ~12k chars      |
-| `helium`                               | Free        | Alias for gemini-helium                        | ~12k chars      |
-| `gemini-4-hydrogen`, `hydrogen`        | Free        | Legacy names for gemini-helium                 | ~12k chars      |
-| `gemini-3.8-flash`, `gemini-3.7-flash` | Free        | Legacy everyday slots (now serve Helium)       | ~12k chars      |
-| `gemini-3.6-flash`                     | Free        | Default fallback model (served by Helium)      | ~12k chars      |
-| `gemini-3.5-flash`                     | Free        | Alias for gemini-3.6-flash                     | ~12k chars      |
-| `gemini-3.1-pro`                       | Pro         | Legacy Pro slot (now serves Neon on Pro)       | ~12k chars      |
-| `gemini-3.5-flash-thinking`            | Free        | Extended thinking, longest output              | **~20k chars**  |
-| `gemini-3.5-flash-thinking-lite`       | Free        | Adaptive thinking depth                        | ~15k chars      |
-| `gemini-auto`                          | Free        | Auto model selection                           | varies          |
-| `gemini-flash-lite`                    | Free        | Fastest answers, lightweight                   | ~10k chars      |
+Older names still resolve. `gemini-3.8-flash`, `gemini-3.7-flash`, `gemini-3.6-flash`, `gemini-3.5-flash`, `gemini-4-hydrogen` and `hydrogen` route to Helium.
 
-Models discovered from your account roster at startup (for example new Gemini variants not listed above) are registered automatically and appear in `/v1/models`; see [Dynamic Model Registration](#dynamic-model-registration).
+`gemini-3.1-pro`, `gemini-3.1-pro-enhanced`, `gemini-3.5-flash-thinking`, `gemini-3.5-flash-thinking-lite`, `gemini-auto` and `gemini-flash-lite` are also listed. The proxy sends them without the header the web app uses to pick a model, so Gemini may answer with a different one.
 
-Gemini 4 models are routed through the web app's tier slots: Helium (formerly Hydrogen) maps to the everyday/fast slot, Neon to the Pro slot, and Carbon to the top-tier slot. On accounts without the required subscription the upstream may route a request to the next model available on that slot (for example the Carbon ticket resolves to Auto on non-Ultra accounts). Signed-in Neon and Carbon requests carry the anti-hang payload slot (`inner[49]`) so they no longer stall until the request timeout. The value defaults to `40`, which personal accounts need (with `0` upstream silently answers with 3.5 Flash-Lite), and retries once with `no_hang_slot_fallback` (`0`, for Workspace accounts) when upstream rejects it with `BardErrorInfo 1061`. If a named model is still answered by Flash-Lite, the request fails and moves to the next account. Because upstream only honors the slot on temporary-chat requests, Neon, Carbon, and `gemini-3.1-pro` requests are always sent as temporary chats and are not saved to Gemini history.
+`default_model` ships as `gemini-3.6-flash`. Models discovered from your account roster are registered automatically and appear in `/v1/models`; see [Dynamic Model Registration](#dynamic-model-registration).
+
+Gemini 4 names map onto the web app's tier slots: Helium is the everyday slot, Neon the Pro slot, Carbon the top slot. On an account without the matching subscription, Gemini serves another model on that slot (Carbon can come back as Auto). Signed-in requests to these slots send `no_hang_slot` (default `40`) so they do not stall until the request timeout. Gemini only honors that value on temporary chats, so **every signed-in request to Helium (the default model), Neon, Argon, Carbon or 3.1 Pro is sent as a temporary chat and is not saved to Gemini history.** Set `temporary_chats: true` to send all requests that way.
+
+The value `40` fits personal accounts. Workspace accounts reject it with `BardErrorInfo 1061` and the request is retried once with `no_hang_slot_fallback` (`0`). If a named model is answered by Flash-Lite, the request fails and moves to the next account.
 
 ### Thinking Depth
 
-Append `@think=N` to any model name to control reasoning logic (corresponds to the web UI Thinking level submenu):
+Append `@think=N` to any model name (this is the web UI Thinking submenu):
 
 ```text
-gemini-4-argon@think=0              # High (deepest reasoning, default for thinking models)
+gemini-4-argon@think=0              # High (deepest)
 gemini-4-argon@think=2              # Medium
-gemini-4-argon@think=4              # Low (default for standard models)
+gemini-4-argon@think=4              # Low
 ```
 
 `reasoning_effort` in `/v1/chat/completions` and `reasoning.effort` in `/v1/responses` set the same level: `low` and below is Low, `medium` is Medium, `high` and above is High. An `@think` suffix wins over both.
 
 ### Model Inspection Headers
 
-Every API response (both JSON and streaming SSE) includes HTTP response headers indicating actual model routing:
-- `X-Resolved-Model`: The backend model identifier actually routed to (e.g. `gemini-4-neon`).
-- `X-Model-Fallback: true`: Included whenever an unmapped model was requested and fell back to the default model.
+Generation responses, JSON and SSE, carry:
+
+- `X-Resolved-Model`: the model name the proxy resolved your request to. It does not confirm which model Gemini used.
+- `X-Model-Fallback: true`: set when the requested name is unknown and the default model was used instead.
 
 ## Advanced Features
 
 ### 1. Dynamic Model Discovery & Upstream Routing Headers
 
-When authenticated with account cookies, the proxy dynamically queries Gemini's `otAQ7b` RPC during startup to discover available models and account tier capacity. It attaches the required upstream routing headers (`x-goog-ext-525001261-jspb`) matching web application behavior, allowing the Gemini 4 family and legacy tier slots to route properly.
+With cookies, the proxy asks Gemini at startup for the account's model list and tier capacity, and sends the same routing header as the web app, so the Gemini 4 names reach the right model.
 
 #### Dynamic Model Registration
 
-Discovered models are also registered automatically as API model names derived from their upstream label: a roster entry displayed as `4 Hydrogen` becomes `gemini-4-hydrogen` (also callable as `4-hydrogen`), while newer descriptive rosters fall back to the category label, so `Helium` becomes `gemini-helium`. Once a roster is known, `/v1/models` and `/v1beta/models` list only the models it offers, each once; every name in the table above still works in requests. Discovered names are usable in requests without code changes, so newly rolled-out variants work as soon as they appear in your account roster.
+Roster entries become API model names: `4 Hydrogen` becomes `gemini-4-hydrogen` (also callable as `4-hydrogen`), and newer descriptive rosters fall back to the category label, so `Helium` becomes `gemini-helium`. Once a roster is known, `/v1/models` and `/v1beta/models` list only the models it offers, each once; every name in the table above still works.
 
-- Static entries (the table above) always take precedence over discovered entries with the same name.
-- If the upstream routing ticket for a static model rotates, the roster entry with the same display label is used for the routing header automatically.
-- Discovery requires cookies; anonymous setups only see the static model list.
-- `@think=N` works on discovered models, but only the standard thinking depths map onto the upstream header; higher tiers such as `xhigh` are not synthesized.
-- Requesting a model that is neither static nor present in the roster falls back to the default model with `X-Model-Fallback: true`.
+- Static entries take precedence over discovered entries with the same name.
+- When Google changes a built-in model's routing ID, the roster entry with the same display name supplies the new one.
+- Discovery needs cookies. Anonymous setups see the static list only.
+- `@think=N` works on discovered models, but only the standard depths map onto the upstream header.
+- A model that is neither static nor in the roster falls back to `default_model` with `X-Model-Fallback: true`.
 
-### 2. Vision / Multimodal Uploads
+### 2. Attachments and Vision
 
-Unlike the Python version which ignores images, this Go port actively intercepts `image_url` payloads (both base64 encoded and external HTTP URLs).
-It initiates a background Scotty Resumable Upload session, converts the base64 image into Google internal WIZ blobs, and passes the WIZ image references directly to Gemini.
-Just send OpenAI standard multimodal payloads and it will work!
+`image_url`, `input_image`, `input_audio`, `file` and similar parts are accepted, as base64 data URLs or remote `http`/`https` URLs, and uploaded to Gemini. A part that cannot be used fails the whole request instead of being silently dropped, so the model never answers about a file it did not receive.
 
-### 3. TLS Impersonation (Bypass WAF)
+### 3. TLS Impersonation
 
-If you run this tool in datacenters (like AWS/DigitalOcean) where Google blocks the IP with a 403 Forbidden, you can impersonate a real browser's TLS signature:
+If Google answers `403` to your datacenter IP, you can present a browser TLS fingerprint:
 
 ```bash
 ./gemini-web2api --impersonate chrome_120
 ```
 
-Or in `config.json`: `"impersonate": "chrome_120"`. Supported profiles include `chrome_112` to `chrome_130`, `edge`, and `safari`.
+or `"impersonate": "chrome_120"` in `config.json`. Accepted names:
+
+| Profile      | Profile       | Profile           |
+| ------------ | ------------- | ----------------- |
+| `chrome_120` | `firefox_120` | `safari_16_0`     |
+| `chrome_124` | `firefox_123` | `safari_ios_17_0` |
+| `chrome_131` | `firefox_147` |                   |
+| `chrome_133` |               |                   |
+| `chrome_144` |               |                   |
+| `chrome_146` |               |                   |
+
+Any other value silently falls back to `chrome_146`. Impersonation works together with a proxy set through `--proxy`, `proxy` or an account's `proxy`. It does not read `HTTPS_PROXY`.
 
 ### 4. Stateful Sessions
 
-With cookies and `session_enabled: true`, the proxy keeps Gemini Web thread state (`cid`/`rid`/`rcid`) across turns and sends only new messages. Oversized conversations are compressed once usage passes `compress_threshold_ratio * max_context_tokens`, and the session rolls over to a fresh thread with a summary near `session_rollover_ratio * max_context_tokens` or after an upstream context error.
+With cookies and `session_enabled` (on by default), the proxy keeps the Gemini thread state (`cid`/`rid`/`rcid`) across turns and sends only new messages. Oversized conversations are compressed once they pass `compress_threshold_ratio * max_context_tokens`, and the session rolls over to a fresh thread with a summary near `session_rollover_ratio * max_context_tokens` or after an upstream context error. State lives in memory and is lost on restart.
 
-- Send `X-Session-Id` (or `X-Conversation-Id`) to pin a conversation. The header is limited to 128 characters.
-- Responses expose `X-Gemini-Session-Id`, `X-Gemini-Session-Rollover`, and `X-Gemini-Context-Compressed`.
-- Automatic matching needs a caller credential (`Authorization`, `x-api-key`, `x-goog-api-key`, or `?key=`), and the key is scoped to that credential so separate callers never share a thread. Requests without a credential stay stateless.
-- Tune behavior with `max_context_tokens`, `keep_recent_messages`, `session_rollover_ratio`, `compress_threshold_ratio`, `session_ttl_sec`, and `max_sessions`.
+- Send `X-Session-Id` (or `X-Conversation-Id`) to pin a conversation. The value is limited to 128 characters.
+- Responses expose `X-Gemini-Session-Id`, `X-Gemini-Session-Rollover` and `X-Gemini-Context-Compressed`.
+- Automatic matching needs a caller credential (`Authorization`, `x-api-key`, `x-goog-api-key` or `?key=`), and sessions are scoped to that credential. Without one, only requests that send `X-Session-Id` are stateful.
+- Tuning keys: `max_context_tokens`, `keep_recent_messages`, `session_rollover_ratio`, `compress_threshold_ratio`, `session_ttl_sec`, `max_sessions`.
+- Sessions do not apply to `/v1beta`, which is always stateless.
 
-### 5. Multi-Account Pool & Easy Account Management
+### 5. Multi-Account Pool & Account Management
 
-Run a pool of multiple Gemini accounts with per-account `auth_user` and `proxy` settings, automatic failover with exponential cooldown on upstream errors (`429`, `302`, `401/403`, `5xx`) and rejections (`BardErrorInfo`), and session affinity (stateful conversations stay pinned to their account and roll over cleanly if that account is disabled or cooled down).
+Run several Gemini accounts with their own `auth_user` and `proxy`, fail over on errors, and keep a conversation pinned to its account. A single `cookie.json` or an anonymous setup keeps working.
 
-Existing single-account `cookie.json` and anonymous setups continue to work unchanged.
+Cooldown depends on the error:
+
+- `429`, `301`, `302`: exponential backoff from `account_cooldown_sec`, doubling per consecutive failure, capped at 10x the base (minimum 600 seconds).
+- `401`, `403`: fixed 300 seconds (or the base, if larger).
+- `5xx` and transport errors: linear, at most 5 steps.
+- `BardErrorInfo` rejections and model downgrades: linear, capped like the exponential case.
 
 #### Web Admin UI (`/admin`)
 
-Enable the embedded single-binary Admin UI to add, drag-and-drop import, test, enable/disable, or rotate cookies without restarting the server:
-
 ```bash
-# Localhost-only (127.0.0.1 / ::1)
+# Loopback only (127.0.0.1 / ::1)
 ./gemini-web2api --admin
 
-# Remote access protected by a token (also accepts GEMINI_WEB2API_ADMIN_TOKEN)
+# Token protected, required for remote access (also reads GEMINI_WEB2API_ADMIN_TOKEN)
 ./gemini-web2api --admin-token "your-secret-admin-token"
 ```
 
-Open `http://localhost:8081/admin`. Stored accounts are saved atomically to `accounts.json` (`0600` permissions) and raw cookie values are never returned by read endpoints.
+Open `http://localhost:8081/admin` to add, import, test, enable, disable or rotate accounts without a restart. Accounts are written atomically to `accounts.json` with `0600` permissions, and read endpoints never return raw cookies.
 
-Loopback-only mode reads `r.RemoteAddr`, so it cannot see the real client when a reverse proxy forwards to the same host: every request then looks local and the admin API answers without a token. Set `admin_token` (or `GEMINI_WEB2API_ADMIN_TOKEN`) whenever a proxy sits in front of the service.
+Loopback detection reads `r.RemoteAddr`. A reverse proxy on the same host connects from loopback, so every request it forwards counts as local. Set `admin_token` whenever a proxy sits in front of the service.
 
-#### CLI Subcommands
+#### CLI subcommands
 
 ```bash
-# Add an account from a Cookie-Editor export or raw Cookie header
 ./gemini-web2api accounts add --label main-pro --cookie-file ./cookie.json --auth-user 0
-
-# Import a folder of *.json cookie files at once (labels derived from filenames)
 ./gemini-web2api accounts import ./cookies/
-
-# List, test, toggle, or remove accounts
 ./gemini-web2api accounts list
 ./gemini-web2api accounts test
 ./gemini-web2api accounts disable main-pro
@@ -334,60 +431,54 @@ Loopback-only mode reads `r.RemoteAddr`, so it cannot see the real client when a
 ./gemini-web2api accounts remove main-pro
 ```
 
+`accounts add` accepts `--cookie`, `--cookie-file` or `--stdin`. By default the cookie is copied into `accounts.json`; add `--keep-file-ref` to store the path instead. `accounts import` takes one file or a directory of `*.json` files and derives labels from file names. Each subcommand accepts `--config` and `--accounts-file`.
+
 #### Admin REST API
 
-When admin is enabled, these endpoints accept `Authorization: Bearer <admin_token>` or `X-Admin-Token: <admin_token>` (or loopback requests when `admin_token` is empty):
+These endpoints accept `Authorization: Bearer <admin_token>` or `X-Admin-Token: <admin_token>`, or loopback requests when `admin_token` is empty:
 
 - `GET /admin/api/pool`, `PUT /admin/api/pool` (`strategy`: `round_robin`, `least_used`, `failover`, `most_headroom`). `most_headroom` reads each account's five-hour and weekly limits from its usage page and picks the one with the most left.
 - `GET /admin/api/accounts`, `POST /admin/api/accounts`
 - `PUT|PATCH /admin/api/accounts/{id}`, `DELETE /admin/api/accounts/{id}`
 - `POST /admin/api/accounts/{id}/test`, `POST /admin/api/accounts/{id}/reset`
-- `POST /admin/api/cookies/sync` — upsert an account by `label` (`{"label":"...","cookie":"...","auth_user":"0"}`) for automated browser cookie refresh scripts.
+- `POST /admin/api/cookies/sync`, which upserts by label: `{"label":"...","cookie":"...","auth_user":"0"}`.
 
-## Cookie for Pro / Ultra Models
+Accounts that come from `config.json` or `cookie_file` are read-only here and in the UI.
 
-Anonymous access covers the free-tier slots (`gemini-helium` and legacy Flash/Lite), which currently resolve to Gemini Helium. `gemini-4-argon` requires **Google AI Pro**, `gemini-4-neon` requires **Pro / Ultra**, and `gemini-4-carbon` requires **Ultra**. Without an entitled cookie, requests still succeed but each tier slot resolves to the best model available on the account.
+## Cookies for Pro / Ultra Models
+
+Anonymous access covers the free slots (`gemini-helium` and the legacy Flash/Lite names), which resolve to Gemini Helium. `gemini-4-argon` needs **Google AI Pro**, `gemini-4-neon` needs **Pro or Ultra**, and `gemini-4-carbon` needs **Ultra**. Without an entitled cookie the request still succeeds, but each slot resolves to the best model that account can reach.
 
 ```bash
 ./gemini-web2api --cookie-file gemini-auth.json
 ```
 
-When `cookie_file` is unset, the server looks for `./cookie.json` first, then `~/.config/gemini-web2api/cookie.json`.
+`cookie.json` is auto-detected only as `./cookie.json` and then `~/.config/gemini-web2api/cookie.json`, and only when no account store exists and no `accounts` entries are configured. `cookie.txt` is never auto-detected: pass it with `--cookie-file`.
 
 ### How to get cookies
 
-1. Open Chrome, go to [gemini.google.com](https://gemini.google.com) and sign in (an **AI Pro / Ultra** subscription is only required for Pro/Ultra-tier models)
-2. Open DevTools (F12) → Application → Cookies → `https://gemini.google.com`
-3. Copy these cookie values: `SID`, `HSID`, `SSID`, `APISID`, `SAPISID`, `__Secure-1PSID`
-4. Create `cookie.txt` in this format:
+1. Open [gemini.google.com](https://gemini.google.com) in Chrome and sign in. A Pro or Ultra subscription is only needed for the paid tiers.
+2. Open DevTools (F12), then Application, then Cookies for `https://gemini.google.com`.
+3. Copy `SID`, `HSID`, `SSID`, `APISID`, `SAPISID` and `__Secure-1PSID`.
+4. Write them as one line, for example to `cookie.txt`:
 
 ```text
 SID=your_sid; HSID=your_hsid; SSID=your_ssid; APISID=your_apisid; SAPISID=your_sapisid; __Secure-1PSID=your_1psid
 ```
 
-5. Or export the cookies as a JSON array with a browser extension such as Cookie-Editor and save the file as `cookie.json`. The server keeps Google-domain entries only. A template is available in `cookie.example.json`.
+5. Or export a JSON array with an extension such as Cookie-Editor and save it as `cookie.json`. Only Google-domain entries are kept. A template is in `cookie.example.json`.
 
-The single-object JSON format still works if you prefer to set `SAPISID` explicitly:
+The single-object JSON form still works when you want to set `SAPISID` explicitly:
 
 ```json
 { "cookie": "SID=xxx; HSID=xxx; ...", "sapisid": "your_sapisid_value" }
 ```
 
-**Alternative (browser extension)**: Use any "Export Cookies" extension to export cookies for `gemini.google.com` in Netscape format, then convert to the single-line format above.
-
 ### Authenticated account path and XSRF token
 
-With cookies configured, the server fetches the current `bl` and the `SNlM0e` XSRF token from the signed-in `/app` page, and refreshes them once after an upstream HTTP 400 or 405. Explicit values in `config.json` are used as the starting point.
+With cookies, the server fetches the current `bl` and the `SNlM0e` XSRF token from the signed-in `/app` page and refreshes them once after an upstream `400` or `405`. Values in `config.json` are the starting point.
 
-If the signed-in Gemini page URL contains an account index, such as:
-
-```text
-https://gemini.google.com/u/1/app/...
-```
-
-set `auth_user` to that index. To pin the token yourself, copy `SNlM0e` from the rendered page source and set it as `xsrf_token`; the server sends it as the `at` form field.
-
-Example:
+If the signed-in page URL carries an account index, as in `https://gemini.google.com/u/1/app/...`, set `auth_user` to that index. To pin the token yourself, copy `SNlM0e` from the rendered page source into `xsrf_token`; it is sent as the `at` form field.
 
 ```json
 {
@@ -398,87 +489,195 @@ Example:
 }
 ```
 
-`cookie_file` is optional when `cookie.json` is auto-detected; `xsrf_token` and `gemini_bl` are optional because they are discovered from the page. If authenticated requests keep returning HTTP 400 with an `xsrf` error, refresh Gemini Web, update `xsrf_token` manually, and make sure `auth_user` matches the `/u/<index>/` part of the browser URL.
+Both `xsrf_token` and `gemini_bl` are optional because they are discovered from the page. If authenticated requests keep failing with an XSRF error, reload Gemini Web, update `xsrf_token`, and confirm that `auth_user` matches the `/u/<index>/` part of the URL.
 
-Model availability follows your account tier. A free account cookie authenticates normally, but the Pro/Ultra slots resolve to free-tier models (for example the everyday slot serves Gemini Helium).
+Model availability follows the account tier. A free cookie authenticates normally, but the paid slots resolve to free-tier models.
 
 ## Configuration
 
-Create `config.json` in the same directory:
+### Where each file is read from
+
+| File              | Search order                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `config.json`     | `--config`, `GEMINI_WEB2API_CONFIG`, `./config.json`, `~/.config/gemini-web2api/config.json`                                                                                                     |
+| `cookie.json`     | `--cookie-file`, `cookie_file`, `./cookie.json`, `~/.config/gemini-web2api/cookie.json` (only when no account store and no `accounts` entries)                                                   |
+| `accounts.json`   | `--accounts-file`, `accounts_file`, `./accounts.json`, `~/.config/gemini-web2api/accounts.json`; created next to `config.json` (or in the state directory) when admin is enabled and none exists |
+| pid and log files | `--pid-file` / `--log-file`, otherwise `GEMINI_WEB2API_STATE_DIR` (`~/.config/gemini-web2api`)                                                                                                   |
+
+A command-line flag beats the config file, and the config file beats built-in defaults. `GEMINI_WEB2API_ADMIN_TOKEN` and `HTTPS_PROXY` apply only when the config file and flags leave `admin_token` or `proxy` empty.
+
+A config file that fails to parse is only a warning: the server starts with defaults, which means no API keys and host `0.0.0.0`. See [problem 1](#1-a-typo-in-configjson-starts-the-server-without-an-api-key).
+
+### Config keys
+
+| Key                        | Default            | Meaning                                                   |
+| -------------------------- | ------------------ | --------------------------------------------------------- |
+| `port`                     | `8081`             | Listen port                                               |
+| `host`                     | `0.0.0.0`          | Listen address                                            |
+| `retry_attempts`           | `3`                | Upstream attempts per request                             |
+| `retry_delay_sec`          | `2`                | Delay between attempts                                    |
+| `request_timeout_sec`      | `180`              | Upstream request timeout                                  |
+| `gemini_bl`                | build-time value   | Starting `bl` token, refreshed automatically              |
+| `auth_user`                | `null`             | Google account index (`/u/<n>/`)                          |
+| `xsrf_token`               | `null`             | Starting `SNlM0e` token                                   |
+| `default_model`            | `gemini-3.6-flash` | Model used when the request names none, or an unknown one |
+| `api_keys`                 | `[]`               | Accepted keys; empty disables auth on `/v1`               |
+| `cookie_file`              | `null`             | Path to a cookie file                                     |
+| `accounts_file`            | `null`             | Path to the account store                                 |
+| `accounts`                 | `null`             | Inline account list (see below)                           |
+| `account_strategy`         | `round_robin`      | `round_robin`, `least_used`, `failover`, `most_headroom`  |
+| `account_cooldown_sec`     | `60`               | Base cooldown after a failure                             |
+| `admin_enabled`            | `false`            | Serve `/admin`                                            |
+| `admin_token`              | `""`               | Token for `/admin`; also enables the UI                   |
+| `proxy`                    | `null`             | Upstream proxy URL                                        |
+| `impersonate`              | `null`             | TLS profile name                                          |
+| `log_requests`             | `true`             | Log each request                                          |
+| `temporary_chats`          | `false`            | Send every request as a temporary chat                    |
+| `no_hang_slot`             | `40`               | Anti-hang payload value for paid slots                    |
+| `no_hang_slot_fallback`    | `0`                | Retry value for accounts that reject `40`                 |
+| `session_enabled`          | `true`             | Enable stateful sessions                                  |
+| `max_context_tokens`       | `1000000`          | Token budget used by compression and rollover             |
+| `session_rollover_ratio`   | `0.85`             | Rollover threshold as a fraction of the budget            |
+| `compress_threshold_ratio` | `0.60`             | Compression threshold; clamped below the rollover ratio   |
+| `keep_recent_messages`     | `6`                | Recent messages kept verbatim when compressing            |
+| `session_ttl_sec`          | `3600`             | Idle lifetime of a session                                |
+| `max_sessions`             | `1024`             | Session count cap                                         |
+
+`config.example.json` is a full example. Inline accounts look like this:
 
 ```json
 {
-  "port": 8081,
-  "host": "0.0.0.0",
-  "retry_attempts": 3,
-  "retry_delay_sec": 2,
-  "request_timeout_sec": 180,
-  "gemini_bl": "boq_gemini-web-uiserver_20261120.09_p0",
-  "auth_user": null,
-  "xsrf_token": null,
-  "api_keys": ["sk-your-key"],
-  "cookie_file": null,
-  "proxy": null,
-  "impersonate": null,
-  "log_requests": true,
-  "temporary_chats": false,
-  "no_hang_slot": 40,
-  "no_hang_slot_fallback": 0,
-  "session_enabled": true,
-  "max_context_tokens": 1000000,
-  "session_rollover_ratio": 0.85,
-  "compress_threshold_ratio": 0.60,
-  "keep_recent_messages": 6,
-  "session_ttl_sec": 3600,
-  "max_sessions": 1024
+  "accounts": [
+    { "label": "main", "cookie_file": "./main.json", "auth_user": "0" },
+    { "label": "pro", "cookie": "SID=...; HSID=...", "proxy": "http://10.0.0.2:3128" }
+  ]
 }
 ```
 
-When `api_keys` is empty `[]`, authentication is disabled. When keys are set, `/v1/*` endpoints require `Authorization: Bearer <key>` (or `x-api-key`).
+An account takes `cookie` or `cookie_file`, plus optional `label`, `id`, `auth_user`, `proxy`, `enabled` and `note`.
 
-When `session_enabled` is `true` and cookies are loaded, the proxy continues Gemini Web threads (`cid`/`rid`/`rcid`), compresses older/large turns past `compress_threshold_ratio`, and rolls over to a fresh session with a compressed summary past `session_rollover_ratio` (or reactively on upstream context errors). Browser-exported cookie arrays (`cookie.json`, see `cookie.example.json`) are supported and auto-detected when present.
+### Flags
+
+| Flag                 | Meaning                                 |
+| -------------------- | --------------------------------------- |
+| `--port`             | Listen port                             |
+| `--config`           | Config file path                        |
+| `--cookie-file`      | Cookie file path                        |
+| `--accounts-file`    | Account store path                      |
+| `--account-strategy` | Selection strategy                      |
+| `--admin`            | Enable `/admin` for loopback requests   |
+| `--admin-token`      | Token for `/admin`; also enables the UI |
+| `--proxy`            | Upstream proxy URL                      |
+| `--impersonate`      | TLS profile name                        |
+| `--background`, `-d` | Detach after the port is bound          |
+| `--stop`             | Stop the detached process               |
+| `--status`           | Report whether it is running            |
+| `--pid-file`         | Pid file path                           |
+| `--log-file`         | Log file path for background mode       |
+| `--version`          | Print the version and exit              |
+
+`--foreground` is internal and used by `--background`.
+
+### Environment variables
+
+| Variable                                | Effect                                                             |
+| --------------------------------------- | ------------------------------------------------------------------ |
+| `GEMINI_WEB2API_CONFIG`                 | Config file path                                                   |
+| `GEMINI_WEB2API_ADMIN_TOKEN`            | Admin token; also enables `/admin`                                 |
+| `GEMINI_WEB2API_STATE_DIR`              | Directory for the pid file, log file and default store paths       |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | Upstream proxy, used only when `proxy` and `impersonate` are unset |
 
 ## Proxy
 
-If you cannot access `gemini.google.com` directly, configure a proxy:
-
-**Method 1: CLI argument**
+Three ways, in order of precedence:
 
 ```bash
-# Linux / macOS
 ./gemini-web2api --proxy http://127.0.0.1:7890
-
-# Windows (PowerShell)
-.\gemini-web2api.exe --proxy http://127.0.0.1:7890
 ```
-
-**Method 2: config.json**
 
 ```json
 { "proxy": "http://127.0.0.1:7890" }
 ```
 
-**Method 3: Environment variable**
-
 ```bash
-# Linux / macOS (bash)
 export HTTPS_PROXY=http://127.0.0.1:7890
 ./gemini-web2api
-
-# Windows (PowerShell)
-$env:HTTPS_PROXY="http://127.0.0.1:7890"
-.\gemini-web2api.exe
-
-# Windows (Command Prompt)
-set HTTPS_PROXY=http://127.0.0.1:7890
-gemini-web2api.exe
 ```
+
+`http`, `https`, `socks5` and `socks5h` are accepted. Per-account proxies override the global one. With `impersonate` set, use `--proxy` or `proxy`, because `HTTPS_PROXY` is ignored.
+
+## Known Problems and Workarounds
+
+### 1. A typo in config.json starts the server without an API key
+
+Two mistakes turn auth off. A `config.json` that fails to parse (a trailing comma, a wrong value type) logs `Warning: failed to load config from ...`, and the server starts with defaults: no `api_keys`, host `0.0.0.0`. A misspelled key, such as `api_key` for `api_keys`, is ignored with no warning at all. Either way, anyone who can reach the port can use your accounts.
+
+Workaround: after changing the config, call `/v1/models` without a key. With auth on, the answer is `401`:
+
+```bash
+curl -i http://localhost:8081/v1/models
+```
+
+### 2. config.example.json ships a public API key
+
+`config.example.json` contains `"api_keys": ["sk-gemini"]`, which is a published value. Change it before the server is reachable from anywhere else.
+
+### 3. Attachment URLs can reach internal addresses
+
+Remote `image_url`, `file` and audio URLs are fetched by the proxy. Only the URL scheme is checked (`http`/`https`); the host is not resolved or filtered, so a caller can point the proxy at a service on your network and read the response through the error message or the model's answer.
+
+Workaround: do not expose the proxy to untrusted callers. Put it behind a key you control and a firewall, and keep the host on loopback when only local clients use it.
+
+### 4. Adding one account silently stops cookie.json being used
+
+The `cookie_file` fallback is only created when the pool is empty. As soon as `accounts.json` or `accounts` lists one account, `cookie.json` is ignored, with no warning.
+
+Workaround: add that cookie as an account too (`accounts add --label default --cookie-file ./cookie.json`, or the same values as an `accounts` entry).
+
+### 5. A running server does not see CLI account edits, and can overwrite them
+
+The pool loads `accounts.json` at startup. `accounts` subcommands rewrite the file from a second process while the server runs. The server does not reload it, and its next write (any change made in `/admin`) saves its own in-memory list, dropping what the CLI added or removed.
+
+Workaround: stop the server before `accounts` subcommands, or make account changes in `/admin` instead. Restart after any CLI change.
+
+### 6. The strategy saved in accounts.json wins over the flag and config
+
+If the store already has a valid `strategy`, it replaces `account_strategy` and `--account-strategy` at startup.
+
+Workaround: change the strategy in `/admin` (or `PUT /admin/api/pool`), which updates the store and the running pool together.
+
+### 7. Docker image is single-platform
+
+The published GHCR image is built for one platform only, so `docker pull` on another architecture yields the wrong image or an exec format error (reported for `arm64` in issue #11).
+
+Workaround: build it yourself for your platform:
+
+```bash
+docker buildx build --platform linux/arm64 -t gemini-web2api .
+```
+
+### 8. Docker: /admin needs a token, and accounts vanish on recreate
+
+With `-p 8081:8081`, requests arrive from the Docker gateway address, not loopback, so `/admin` answers `admin requires admin_token for non-loopback access`. And `accounts.json` defaults to `/app` inside the container, which belongs to the container, so `docker rm` takes the accounts with it.
+
+Workaround: start with `--admin-token` (or `GEMINI_WEB2API_ADMIN_TOKEN`), and mount a directory, then set `accounts_file` to a path in it:
+
+```bash
+docker run -d --name gemini-web2api -p 8081:8081 \
+  -v ./config.json:/app/config.json \
+  -v gemini-data:/app/data \
+  -e GEMINI_WEB2API_ADMIN_TOKEN=your-secret-admin-token \
+  ghcr.io/ikhsan3adi/gemini-web2api:latest
+```
+
+with `"accounts_file": "/app/data/accounts.json"` in `config.json`.
 
 ## Limitations
 
-- **Tier-dependent routing**: The Gemini web app exposes models through tier slots rather than a direct model switch. Without an entitled cookie, Pro/Ultra model names resolve to the best model available on the same slot.
-- **Session continuity & token estimates**: With cookies and `session_enabled: true`, multi-turn context uses Gemini Web threads (`cid`/`rid`/`rcid`) with automatic context compression and rollover; anonymous setups remain single-turn. Token counts in `usage` and `/v1/messages/count_tokens` are character-based estimates (`len / 4`).
-- **Rate limits**: Google may throttle high-frequency requests. The server retries automatically but sustained heavy use may be blocked.
+- The web app exposes models through tier slots, not a direct model switch. Without an entitled cookie, paid model names resolve to the best model on that slot.
+- Sessions need cookies, and their state is lost on restart.
+- `usage` and `count_tokens` are estimates (`len / 4`), not tokenizer counts.
+- Google may throttle high-frequency requests. The server retries, but sustained heavy use can be blocked.
 
 ## License
 
