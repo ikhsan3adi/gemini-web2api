@@ -28,7 +28,7 @@ func restartUpdated(up *update.Updater, addr string) error {
 	if backErr := up.Rollback(); backErr != nil {
 		return errors.Join(err, backErr)
 	}
-	return errors.Join(err, startListening(up.Exe, addr))
+	return errors.Join(err, up.Shun(), startListening(up.Exe, addr))
 }
 
 func startListening(exe, addr string) error {

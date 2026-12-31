@@ -110,6 +110,9 @@ func TestInstallReplacesTheBinaryAndRollbackRestoresIt(t *testing.T) {
 	if got := content(t, u.Exe); got != "old binary" {
 		t.Fatalf("after the rollback %q", got)
 	}
+	if err := u.Shun(); err != nil {
+		t.Fatal(err)
+	}
 	if rel, err := u.Check(t.Context()); rel != nil || err != nil {
 		t.Fatalf("the version that did not start is offered again: %v, %v", rel, err)
 	}

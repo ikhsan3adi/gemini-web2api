@@ -185,11 +185,11 @@ func (u *Updater) swap(fresh string) error {
 	return nil
 }
 
-// Rollback puts the binary Install replaced back and keeps the version that did not start from being installed again.
+// Shun keeps the version Install put in place from being installed again.
+func (u *Updater) Shun() error { return os.WriteFile(u.broken(), []byte(u.installed), 0o600) }
+
+// Rollback puts the binary Install replaced back.
 func (u *Updater) Rollback() error {
-	if err := os.WriteFile(u.broken(), []byte(u.installed), 0o600); err != nil {
-		return err
-	}
 	bad := u.Exe + ".bad"
 	_ = os.Remove(bad)
 	if err := os.Rename(u.Exe, bad); err != nil {
