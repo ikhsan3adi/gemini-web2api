@@ -56,6 +56,8 @@ type Updater struct {
 
 	api    string
 	client *http.Client
+	// installed is the version Install put in place.
+	installed string
 	// probe runs a downloaded binary and returns the version it reports.
 	probe func(ctx context.Context, exe string) (string, error)
 }
@@ -77,6 +79,12 @@ func New(repo, current string) (*Updater, error) {
 		probe:   reportedVersion,
 	}, nil
 }
+
+// broken is the file beside the binary that names a version which did not start. It is not installed again.
+func (u *Updater) broken() string { return u.Exe + ".broken" }
+
+// Forgive lets a version that did not start be installed once more.
+func (u *Updater) Forgive() { _ = os.Remove(u.broken()) }
 
 func canonical(version string) string {
 	return semver.Canonical("v" + strings.TrimPrefix(strings.TrimSpace(version), "v"))
@@ -104,6 +112,9 @@ func (u *Updater) Check(ctx context.Context) (*Release, error) {
 		return nil, fmt.Errorf("release tag %q is not a version", latest.TagName)
 	}
 	if semver.Compare(version, current) <= 0 {
+		return nil, nil
+	}
+	if bad, err := os.ReadFile(u.broken()); err == nil && string(bad) == version {
 		return nil, nil
 	}
 	return &Release{Version: version, assets: latest.Assets}, nil
@@ -152,7 +163,11 @@ func (u *Updater) Install(ctx context.Context, rel *Release) error {
 	if canonical(got) != rel.Version {
 		return fmt.Errorf("the downloaded binary reports version %q, not %s", got, rel.Version)
 	}
-	return u.swap(fresh)
+	if err := u.swap(fresh); err != nil {
+		return err
+	}
+	u.installed = rel.Version
+	return nil
 }
 
 // swap works on a running binary: every supported system lets it be renamed, though not overwritten.
@@ -170,8 +185,11 @@ func (u *Updater) swap(fresh string) error {
 	return nil
 }
 
-// Rollback puts the binary Install replaced back.
+// Rollback puts the binary Install replaced back and keeps the version that did not start from being installed again.
 func (u *Updater) Rollback() error {
+	if err := os.WriteFile(u.broken(), []byte(u.installed), 0o600); err != nil {
+		return err
+	}
 	bad := u.Exe + ".bad"
 	_ = os.Remove(bad)
 	if err := os.Rename(u.Exe, bad); err != nil {

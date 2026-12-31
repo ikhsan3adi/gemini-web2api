@@ -86,6 +86,7 @@ func updateNow(repo, current string) error {
 	if err != nil {
 		return err
 	}
+	up.Forgive()
 	version, err := installNewest(context.Background(), up)
 	if err != nil {
 		return err

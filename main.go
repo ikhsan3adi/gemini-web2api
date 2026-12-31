@@ -274,10 +274,11 @@ func main() {
 		serveErr <- srv.Serve(ln)
 	}()
 
-	restarting := false
+	restarting, grace := false, 10*time.Second
 	select {
 	case <-restart:
-		restarting = true
+		// A request may have slipped in since the server was idle; an update can wait for its answer.
+		restarting, grace = true, 15*time.Minute
 		log.Println("Restarting into the new version...")
 	case <-stopCtx.Done():
 		log.Println("Shutting down server gracefully...")
@@ -288,7 +289,7 @@ func main() {
 		return
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
