@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"errors"
+	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
@@ -11,7 +12,9 @@ import (
 )
 
 func TestAnAnswerSentBeforeTheThrottleDoesNotEndTheRest(t *testing.T) {
-	pool, err := NewPool(config.Default(), filepath.Join(t.TempDir(), "accounts.json"), nil)
+	cfg := config.Default()
+	cfg.AccountCooldownSec = 1
+	pool, err := NewPool(cfg, filepath.Join(t.TempDir(), "accounts.json"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,6 +27,7 @@ func TestAnAnswerSentBeforeTheThrottleDoesNotEndTheRest(t *testing.T) {
 
 	pool.MarkFailure(acc.ID, &gemini.UpstreamError{Kind: "bard", Msg: "BardErrorInfo [1095]"})
 	pool.MarkSuccess(acc.ID)
+	pool.MarkFailure(acc.ID, &gemini.UpstreamError{Kind: "http", Status: http.StatusTooManyRequests})
 	var throttled *ThrottledError
 	if _, _, err := pool.Select("", nil); !errors.As(err, &throttled) || throttled.RetryAfter != throttleRest {
 		t.Errorf("a resting account was offered: %v", err)

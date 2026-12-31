@@ -780,8 +780,8 @@ func (p *Pool) MarkFailure(id string, err error) {
 	if IsThrottled(err) {
 		acc.stats.throttled = throttleAnswers
 		acc.stats.cooldownUntil = now.Add(throttleRest)
-	} else if cd := computeCooldown(baseSec, acc.stats.consecutiveFails, err); cd > 0 {
-		acc.stats.cooldownUntil = now.Add(cd)
+	} else if until := now.Add(computeCooldown(baseSec, acc.stats.consecutiveFails, err)); until.After(now) && until.After(acc.stats.cooldownUntil) {
+		acc.stats.cooldownUntil = until
 	}
 	acc.stats.mu.Unlock()
 }
