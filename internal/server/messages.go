@@ -111,7 +111,7 @@ func (a *App) handleMessages(w http.ResponseWriter, r *http.Request) {
 		if isClientError(err) {
 			writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
 		} else {
-			writeAnthropicError(w, http.StatusBadGateway, "api_error", fmt.Sprintf("upstream error: %v", err))
+			writeAnthropicError(w, upstreamStatus(w, err), anthropicErrorType(err), fmt.Sprintf("upstream error: %v", err))
 		}
 		return
 	}
@@ -274,7 +274,7 @@ func (a *App) streamAnthropicLive(w http.ResponseWriter, r *http.Request, msgID 
 			if isClientError(emitErr) {
 				writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", emitErr.Error())
 			} else {
-				writeAnthropicError(w, http.StatusBadGateway, "api_error", fmt.Sprintf("upstream error: %v", emitErr))
+				writeAnthropicError(w, upstreamStatus(w, emitErr), anthropicErrorType(emitErr), fmt.Sprintf("upstream error: %v", emitErr))
 			}
 			return
 		}
@@ -282,7 +282,7 @@ func (a *App) streamAnthropicLive(w http.ResponseWriter, r *http.Request, msgID 
 		_ = writeSSEEvent(w, "error", map[string]any{
 			"type": "error",
 			"error": map[string]any{
-				"type":    "api_error",
+				"type":    anthropicErrorType(emitErr),
 				"message": emitErr.Error(),
 			},
 		})

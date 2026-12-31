@@ -119,7 +119,7 @@ func (a *App) handleResponses(w http.ResponseWriter, r *http.Request) {
 		if isClientError(err) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
 		} else {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
+			writeJSON(w, upstreamStatus(w, err), map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
 		}
 		return
 	}

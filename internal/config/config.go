@@ -33,6 +33,7 @@ type Config struct {
 	Accounts               []AccountConfig `json:"accounts"`
 	AccountStrategy        string          `json:"account_strategy"`
 	AccountCooldownSec     int             `json:"account_cooldown_sec"`
+	ThrottleWaitSec        int             `json:"throttle_wait_sec"`
 	AdminEnabled           bool            `json:"admin_enabled"`
 	AdminToken             string          `json:"admin_token"`
 	Proxy                  string          `json:"proxy"`
@@ -67,6 +68,7 @@ func Default() Config {
 		Accounts:               nil,
 		AccountStrategy:        "round_robin",
 		AccountCooldownSec:     60,
+		ThrottleWaitSec:        120,
 		AdminEnabled:           false,
 		AdminToken:             "",
 		Proxy:                  "",
@@ -115,6 +117,7 @@ func Load(path string) (Config, error) {
 		Accounts               *[]AccountConfig `json:"accounts"`
 		AccountStrategy        *string          `json:"account_strategy"`
 		AccountCooldownSec     *int             `json:"account_cooldown_sec"`
+		ThrottleWaitSec        *int             `json:"throttle_wait_sec"`
 		AdminEnabled           *bool            `json:"admin_enabled"`
 		AdminToken             *string          `json:"admin_token"`
 		Proxy                  *string          `json:"proxy"`
@@ -177,6 +180,9 @@ func Load(path string) (Config, error) {
 	}
 	if aux.AccountStrategy != nil && *aux.AccountStrategy != "" {
 		cfg.AccountStrategy = *aux.AccountStrategy
+	}
+	if aux.ThrottleWaitSec != nil && *aux.ThrottleWaitSec >= 0 {
+		cfg.ThrottleWaitSec = *aux.ThrottleWaitSec
 	}
 	if aux.AccountCooldownSec != nil && *aux.AccountCooldownSec >= 0 {
 		cfg.AccountCooldownSec = *aux.AccountCooldownSec

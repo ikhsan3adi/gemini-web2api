@@ -55,6 +55,7 @@ type accountStats struct {
 	lastErrorAt      time.Time
 	lastError        string
 	cooldownUntil    time.Time
+	throttled        int // answers still needed before the account is trusted again; 0 when Google does not throttle it
 
 	usage              gemini.Usage
 	usageAt            time.Time
@@ -190,6 +191,9 @@ type Pool struct {
 	accounts  []*Account
 	anonymous *Account
 	rrIndex   uint64
+
+	changeMu sync.Mutex
+	change   chan struct{}
 }
 
 func ValidStrategy(s string) bool {
@@ -569,6 +573,9 @@ func (p *Pool) Select(preferredID string, exclude map[string]bool) (*Account, fu
 		if exclude != nil && exclude[p.anonymous.Record.ID] {
 			return nil, func() {}, ErrAllAccountsTried
 		}
+		if left := p.anonymous.restLeft(now); left > 0 {
+			return nil, func() {}, &ThrottledError{RetryAfter: left}
+		}
 		return p.anonymous, p.acquireLocked(p.anonymous, now), nil
 	}
 
@@ -579,7 +586,7 @@ func (p *Pool) Select(preferredID string, exclude map[string]bool) (*Account, fu
 				acc.stats.mu.Lock()
 				cooled := !acc.stats.cooldownUntil.IsZero() && now.Before(acc.stats.cooldownUntil)
 				acc.stats.mu.Unlock()
-				if !cooled {
+				if !cooled && acc.restLeft(now) == 0 {
 					preferred = acc
 				}
 				break
@@ -592,6 +599,7 @@ func (p *Pool) Select(preferredID string, exclude map[string]bool) (*Account, fu
 
 	var ready []*Account
 	var cooled []*Account
+	var restLeft time.Duration // of the throttled account that is usable first
 	enabledTotal := 0
 	for _, acc := range p.accounts {
 		if !acc.Record.Enabled {
@@ -599,6 +607,12 @@ func (p *Pool) Select(preferredID string, exclude map[string]bool) (*Account, fu
 		}
 		enabledTotal++
 		if exclude != nil && exclude[acc.Record.ID] {
+			continue
+		}
+		if left := acc.restLeft(now); left > 0 {
+			if restLeft == 0 || left < restLeft {
+				restLeft = left
+			}
 			continue
 		}
 		acc.stats.mu.Lock()
@@ -634,6 +648,8 @@ func (p *Pool) Select(preferredID string, exclude map[string]bool) (*Account, fu
 		}
 	} else if len(cooled) > 0 {
 		chosen = pickEarliestCooldown(cooled)
+	} else if restLeft > 0 {
+		return nil, func() {}, &ThrottledError{RetryAfter: restLeft}
 	} else {
 		return nil, func() {}, ErrAllAccountsTried
 	}
@@ -657,6 +673,7 @@ func (p *Pool) acquireLocked(acc *Account, now time.Time) func() {
 				st.inFlight--
 			}
 			st.mu.Unlock()
+			p.announce()
 		})
 	}
 }
@@ -736,6 +753,7 @@ func (p *Pool) MarkSuccess(id string) {
 	acc.stats.lastOKAt = now
 	acc.stats.lastError = ""
 	acc.stats.cooldownUntil = time.Time{}
+	acc.stats.throttled = max(0, acc.stats.throttled-1)
 	acc.stats.mu.Unlock()
 }
 
@@ -757,8 +775,10 @@ func (p *Pool) MarkFailure(id string, err error) {
 	acc.stats.consecutiveFails++
 	acc.stats.lastErrorAt = now
 	acc.stats.lastError = err.Error()
-	cd := computeCooldown(baseSec, acc.stats.consecutiveFails, err)
-	if cd > 0 {
+	if IsThrottled(err) {
+		acc.stats.throttled = throttleAnswers
+		acc.stats.cooldownUntil = now.Add(throttleRest)
+	} else if cd := computeCooldown(baseSec, acc.stats.consecutiveFails, err); cd > 0 {
 		acc.stats.cooldownUntil = now.Add(cd)
 	}
 	acc.stats.mu.Unlock()
@@ -1365,8 +1385,10 @@ func (p *Pool) Reset(id string) (AccountView, error) {
 	acc.stats.mu.Lock()
 	acc.stats.consecutiveFails = 0
 	acc.stats.cooldownUntil = time.Time{}
+	acc.stats.throttled = 0
 	acc.stats.lastError = ""
 	acc.stats.mu.Unlock()
+	p.announce()
 	return p.viewOf(acc, p.now()), nil
 }
 
@@ -1420,7 +1442,9 @@ func (p *Pool) TestContext(parent context.Context, id string) (TestResult, error
 		acc.stats.lastOKAt = now
 		acc.stats.lastError = ""
 		acc.stats.consecutiveFails = 0
-		acc.stats.cooldownUntil = time.Time{}
+		if acc.stats.throttled == 0 {
+			acc.stats.cooldownUntil = time.Time{}
+		}
 	} else {
 		acc.stats.lastErrorAt = now
 		acc.stats.lastError = errMsg

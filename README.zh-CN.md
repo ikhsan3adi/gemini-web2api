@@ -404,7 +404,8 @@ gemini-4-argon@think=4              # 低
 - `429`、`301`、`302`：以 `account_cooldown_sec` 为基数，连续失败翻倍，上限为基数的 10 倍（至少 600 秒）。
 - `401`、`403`：固定 300 秒（若基数更大则用基数）。
 - `5xx` 与传输错误：线性增长，最多 5 步。
-- `BardErrorInfo` 拒绝与模型降级：线性增长，上限同上。
+- `BardErrorInfo 1095`：账号用量过大时，Google 会对整个账号的所有模型限流。该账号休息 30 秒；所有账号都被限流时，请求最多等待 `throttle_wait_sec` 秒，之后返回 `429` 和 `Retry-After`。增加账号可以提高吞吐，加快重试则不能。
+- 其他 `BardErrorInfo` 拒绝与模型降级：线性增长，上限同上。
 
 #### 管理界面（`/admin`）
 
@@ -528,6 +529,7 @@ SID=your_sid; HSID=your_hsid; SSID=your_ssid; APISID=your_apisid; SAPISID=your_s
 | `accounts`                 | `null`             | 内联账号列表（见下）                                     |
 | `account_strategy`         | `round_robin`      | `round_robin`、`least_used`、`failover`、`most_headroom` |
 | `account_cooldown_sec`     | `60`               | 失败后的基础冷却时间                                     |
+| `throttle_wait_sec`        | `120`              | 所有账号都被限流时请求的最长等待时间                     |
 | `admin_enabled`            | `false`            | 提供 `/admin`                                            |
 | `admin_token`              | `""`               | `/admin` 的令牌，设置后同时启用界面                      |
 | `proxy`                    | `null`             | 上游代理地址                                             |
