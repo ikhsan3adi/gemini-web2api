@@ -48,6 +48,8 @@ type Config struct {
 	KeepRecentMessages     int             `json:"keep_recent_messages"`
 	SessionTTLSec          int             `json:"session_ttl_sec"`
 	MaxSessions            int             `json:"max_sessions"`
+	AutoUpdate             bool            `json:"auto_update"`
+	UpdateRepo             string          `json:"update_repo"`
 }
 
 func Default() Config {
@@ -130,6 +132,8 @@ func Load(path string) (Config, error) {
 		KeepRecentMessages     *int             `json:"keep_recent_messages"`
 		SessionTTLSec          *int             `json:"session_ttl_sec"`
 		MaxSessions            *int             `json:"max_sessions"`
+		AutoUpdate             *bool            `json:"auto_update"`
+		UpdateRepo             *string          `json:"update_repo"`
 	}
 
 	if err := json.Unmarshal(data, &aux); err != nil {
@@ -230,6 +234,12 @@ func Load(path string) (Config, error) {
 	}
 	if aux.SessionTTLSec != nil && *aux.SessionTTLSec > 0 {
 		cfg.SessionTTLSec = *aux.SessionTTLSec
+	}
+	if aux.AutoUpdate != nil {
+		cfg.AutoUpdate = *aux.AutoUpdate
+	}
+	if aux.UpdateRepo != nil {
+		cfg.UpdateRepo = *aux.UpdateRepo
 	}
 	if aux.MaxSessions != nil && *aux.MaxSessions > 0 {
 		cfg.MaxSessions = *aux.MaxSessions

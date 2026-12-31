@@ -18,6 +18,7 @@ import (
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/config"
 	"github.com/ikhsan3adi/gemini-web2api/internal/server"
+	"github.com/ikhsan3adi/gemini-web2api/internal/update"
 )
 
 var Version = "dev"
@@ -52,6 +53,7 @@ func main() {
 	adminTokenFlag := flag.String("admin-token", "", "Admin token for /admin/api/* (enables admin UI)")
 	proxyFlag := flag.String("proxy", "", "HTTP proxy URL")
 	impersonateFlag := flag.String("impersonate", "", "TLS impersonation profile")
+	updateFlag := flag.Bool("update", false, "Install the latest release over this binary and exit")
 	versionFlag := flag.Bool("version", false, "Show version")
 	backgroundFlag := flag.Bool("background", false, "Run detached in the background (alias: -d)")
 	shortBackgroundFlag := flag.Bool("d", false, "Run detached in the background")
@@ -160,6 +162,13 @@ func main() {
 		cfg.Impersonate = *impersonateFlag
 	}
 
+	if *updateFlag {
+		if err := updateNow(cfg.UpdateRepo, currentVersion); err != nil {
+			log.Fatalf("Update failed: %v", err)
+		}
+		return
+	}
+
 	app := server.New(cfg, currentVersion)
 
 	// Blocking BL refresh & model discovery at startup - never fail boot on error.
@@ -220,8 +229,9 @@ func main() {
 	fmt.Printf("  Temporary:   %s\n", temporaryStatus)
 	fmt.Println()
 
+	var busy inFlight
 	srv := &http.Server{
-		Handler:           app.Handler(),
+		Handler:           busy.wrap(app.Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
 		WriteTimeout:      0,
 	}
@@ -234,25 +244,42 @@ func main() {
 
 	// The pid file is published only after the port is bound, so a parent
 	// waiting for --background readiness never sees a half-started child.
+	var pid *pidFileHandle
 	if *foregroundFlag {
 		handle, lockErr := lockPidFile(pidFile)
 		if lockErr != nil {
 			_ = ln.Close()
 			log.Fatalf("Failed to record pid file: %v", lockErr)
 		}
-		defer handle.release()
+		pid = handle
+		defer pid.release()
 	}
 
 	stopCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go app.Pool.WatchUsage(stopCtx)
 
+	var updater *update.Updater
+	restart := make(chan struct{})
+	if cfg.AutoUpdate {
+		if updater, err = update.New(cfg.UpdateRepo, currentVersion); err != nil {
+			log.Printf("Auto-update is off: %v", err)
+		} else {
+			go watchUpdates(stopCtx, updater, &busy, func() { close(restart) })
+		}
+	}
+
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- srv.Serve(ln)
 	}()
 
+	restarting, grace := false, 10*time.Second
 	select {
+	case <-restart:
+		// A request may have slipped in since the server was idle; an update can wait for its answer.
+		restarting, grace = true, 15*time.Minute
+		log.Println("Restarting into the new version...")
 	case <-stopCtx.Done():
 		log.Println("Shutting down server gracefully...")
 	case err := <-serveErr:
@@ -262,11 +289,20 @@ func main() {
 		return
 	}
 
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), grace)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("Server forced shutdown: %v", err)
+	}
+
+	if restarting {
+		// The new process takes the pid file and the port over.
+		pid.release()
+		if err := restartUpdated(updater, ln.Addr().String()); err != nil {
+			log.Fatalf("Restart failed: %v", err)
+		}
+		return
 	}
 
 	log.Println("Stopped.")
