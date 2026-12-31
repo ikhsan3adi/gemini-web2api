@@ -752,8 +752,10 @@ func (p *Pool) MarkSuccess(id string) {
 	acc.stats.consecutiveFails = 0
 	acc.stats.lastOKAt = now
 	acc.stats.lastError = ""
-	acc.stats.cooldownUntil = time.Time{}
-	acc.stats.throttled = max(0, acc.stats.throttled-1)
+	if acc.stats.throttled == 0 || !now.Before(acc.stats.cooldownUntil) { // else sent before the account was throttled
+		acc.stats.cooldownUntil = time.Time{}
+		acc.stats.throttled = max(0, acc.stats.throttled-1)
+	}
 	acc.stats.mu.Unlock()
 }
 
@@ -1140,6 +1142,7 @@ func (p *Pool) Add(in AccountInput) (AccountView, error) {
 		p.accounts = p.accounts[:len(p.accounts)-1]
 		return AccountView{}, err
 	}
+	p.announce()
 
 	return p.viewOf(acc, p.now()), nil
 }
@@ -1265,6 +1268,7 @@ func (p *Pool) Update(id string, patch AccountPatch) (AccountView, error) {
 		updatedAcc.stats.lastError = ""
 		updatedAcc.stats.mu.Unlock()
 	}
+	p.announce()
 
 	return p.viewOf(updatedAcc, p.now()), nil
 }

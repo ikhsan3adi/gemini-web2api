@@ -122,6 +122,30 @@ func TestConcurrentRequestsTakeTurnsOnAThrottledAccount(t *testing.T) {
 	})
 }
 
+func TestAWaitingRequestUsesAnAccountEnabledMeanwhile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app, _ := throttledApp(t, 300, time.Hour)
+		off, on := false, true
+		view, err := app.Pool.Add(accounts.AccountInput{Label: "spare", Cookie: "SAPISID=spare", Enabled: &off})
+		if err != nil {
+			t.Fatal(err)
+		}
+		acc, _ := app.Pool.FindByIDOrLabel(view.ID)
+		acc.Client.HTTP = &sessionMockRequester{}
+		ask(app, "/v1/chat/completions", askOnce)
+		start := time.Now()
+		time.AfterFunc(5*time.Second, func() {
+			if _, err := app.Pool.Update(view.ID, accounts.AccountPatch{Enabled: &on}); err != nil {
+				t.Error(err)
+			}
+		})
+		rec := ask(app, "/v1/chat/completions", askOnce)
+		if took := time.Since(start); rec.Code != http.StatusOK || took != 5*time.Second {
+			t.Errorf("answered %d after %v: %s", rec.Code, took, rec.Body.String())
+		}
+	})
+}
+
 func TestAThrottleBeyondTheWaitIsAnsweredWith429(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		app, googles := throttledApp(t, 0, time.Hour)

@@ -55,7 +55,7 @@ func (acc *Account) restLeft(now time.Time) time.Duration {
 	}
 }
 
-// changed is closed when an account finishes a request, which may make it or another one usable.
+// changed is closed when an account may have become usable: it finished a request, was added or was changed.
 func (p *Pool) changed() <-chan struct{} {
 	p.changeMu.Lock()
 	defer p.changeMu.Unlock()
@@ -85,10 +85,11 @@ func (p *Pool) Acquire(ctx context.Context, preferredID string, exclude map[stri
 		changed := p.changed()
 		acc, release, err := p.Select(preferredID, exclude)
 		var throttled *ThrottledError
-		if !errors.As(err, &throttled) || p.now().Add(throttled.RetryAfter).After(deadline) {
+		left := deadline.Sub(p.now())
+		if !errors.As(err, &throttled) || left <= 0 {
 			return acc, release, err
 		}
-		timer := time.NewTimer(throttled.RetryAfter)
+		timer := time.NewTimer(min(throttled.RetryAfter, left))
 		select {
 		case <-ctx.Done():
 			timer.Stop()
