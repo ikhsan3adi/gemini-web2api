@@ -57,6 +57,12 @@ Expand-Archive gemini-web2api_<version>_windows_amd64.zip -DestinationPath .
 .\gemini-web2api.exe --port 8081
 ```
 
+#### Updates
+
+`gemini-web2api -update` installs the latest release over the binary and exits. With `"auto_update": true` the running server does the same every 6 hours and restarts once no request is running. The archive is checked against the release's `checksums.txt`, and the new binary has to start before it replaces the old one, which stays beside it as `.old`. On Windows, a new version that does not come up is rolled back.
+
+Pre-releases are never installed, and a build without a version (`dev`) does not update itself. In Docker, pull a new image instead.
+
 ### 2. Install with the Go toolchain
 
 Requires Go 1.26 or newer:
@@ -542,6 +548,8 @@ A config file that fails to parse is only a warning: the server starts with defa
 | `keep_recent_messages`     | `6`                | Recent messages kept verbatim when compressing            |
 | `session_ttl_sec`          | `3600`             | Idle lifetime of a session                                |
 | `max_sessions`             | `1024`             | Session count cap                                         |
+| `auto_update`              | `false`            | Install new releases and restart by itself                |
+| `update_repo`              | this repository    | GitHub repository releases are taken from                 |
 
 `config.example.json` is a full example. Inline accounts look like this:
 

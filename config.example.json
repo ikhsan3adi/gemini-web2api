@@ -29,5 +29,6 @@
   "compress_threshold_ratio": 0.60,
   "keep_recent_messages": 6,
   "session_ttl_sec": 3600,
-  "max_sessions": 1024
+  "max_sessions": 1024,
+  "auto_update": false
 }

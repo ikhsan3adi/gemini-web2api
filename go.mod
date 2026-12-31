@@ -6,6 +6,7 @@ require (
 	github.com/bogdanfinn/fhttp v0.6.8
 	github.com/bogdanfinn/tls-client v1.15.1
 	golang.org/x/image v0.44.0
+	golang.org/x/mod v0.44.0
 )
 
 require (

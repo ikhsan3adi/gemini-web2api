@@ -58,6 +58,12 @@ Expand-Archive gemini-web2api_<version>_windows_amd64.zip -DestinationPath .
 .\gemini-web2api.exe --port 8081
 ```
 
+#### 更新
+
+`gemini-web2api -update` 会用最新发布版本替换当前二进制并退出。设置 `"auto_update": true` 后，运行中的服务每 6 小时检查一次，并在没有请求时重启。压缩包会与发布的 `checksums.txt` 核对，新二进制能够运行才会替换旧文件，旧文件保留为 `.old`。在 Windows 上，新版本无法启动时会自动回滚。
+
+不会安装预发布版本；没有版本号的构建（`dev`）不会自动更新。Docker 环境请拉取新镜像。
+
 ### 2. 使用 Go 安装
 
 需要 Go 1.26 或更新版本：
@@ -543,6 +549,8 @@ SID=your_sid; HSID=your_hsid; SSID=your_ssid; APISID=your_apisid; SAPISID=your_s
 | `keep_recent_messages`     | `6`                | 压缩时原样保留的最近消息数                               |
 | `session_ttl_sec`          | `3600`             | 会话空闲存活时间                                         |
 | `max_sessions`             | `1024`             | 会话数量上限                                             |
+| `auto_update`              | `false`            | 自动安装新版本并重启                                     |
+| `update_repo`              | 本仓库             | 获取发布版本的 GitHub 仓库                               |
 
 完整示例见 `config.example.json`。内联账号写法：
 
