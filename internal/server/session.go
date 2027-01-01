@@ -946,7 +946,9 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		}
 
 		allowReactiveRollover := attempt+1 >= maxAttempts
+		accountWorks(reqCtx, true)
 		text, newMeta, commit, runErr := a.runGenerateAttempt(reqCtx, plan, gemOpt, acc, allowReactiveRollover)
+		accountWorks(reqCtx, false)
 		if runErr == nil {
 			a.Pool.MarkSuccess(acc.Record.ID)
 			plan.AccountID = acc.Record.ID

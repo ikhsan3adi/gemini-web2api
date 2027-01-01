@@ -133,11 +133,40 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	text, _, err := a.generateWithSession(w, r, resolved, req)
+	chunkOf := func(delta models.OpenAIMessage) models.OpenAIChatResponse {
+		return models.OpenAIChatResponse{
+			ID:      cid,
+			Object:  "chat.completion.chunk",
+			Created: time.Now().Unix(),
+			Model:   resolved.Name,
+			Choices: []models.OpenAIChoice{{Index: 0, Delta: &delta}},
+		}
+	}
+	openStream := func() bool {
+		return startSSE(w) && writeSSEData(w, chunkOf(models.OpenAIMessage{Role: "assistant"})) == nil
+	}
+
+	var text string
+	var opened bool
+	if req.Stream {
+		text, _, opened, err = a.generateKeepingAlive(w, r, resolved, req, openStream, func() {
+			_ = writeSSEData(w, chunkOf(models.OpenAIMessage{}))
+		})
+	} else {
+		text, _, err = a.generateWithSession(w, r, resolved, req)
+	}
 	if err != nil {
-		if isClientError(err) {
+		switch {
+		case opened:
+			a.Logf("Chat stream error: %v", err)
+			_ = writeSSEData(w, map[string]any{"error": map[string]any{
+				"message": fmt.Sprintf("upstream error: %v", err),
+				"type":    "upstream_error",
+				"code":    upstreamStatus(w, err),
+			}})
+		case isClientError(err):
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
-		} else {
+		default:
 			writeJSON(w, upstreamStatus(w, err), map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
 		}
 		return
@@ -166,26 +195,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
-		if !startSSE(w) {
-			return
-		}
-		roleChunk := models.OpenAIChatResponse{
-			ID:      cid,
-			Object:  "chat.completion.chunk",
-			Created: time.Now().Unix(),
-			Model:   resolved.Name,
-			Choices: []models.OpenAIChoice{
-				{
-					Index: 0,
-					Delta: &models.OpenAIMessage{
-						Role: "assistant",
-					},
-					FinishReason: nil,
-				},
-			},
-		}
-		if err := writeSSEData(w, roleChunk); err != nil {
-			a.Logf("Chat stream error: %v", err)
+		if !opened && !openStream() {
 			return
 		}
 		if text != "" {

@@ -21,6 +21,8 @@ type App struct {
 	HTTPClient *http.Client
 	Logf       func(format string, args ...any)
 	Version    string
+
+	keepAliveEvery time.Duration
 }
 
 func createHTTPClient(cfg config.Config) *http.Client {
