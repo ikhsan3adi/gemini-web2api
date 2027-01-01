@@ -40,11 +40,26 @@ func IsThrottled(err error) bool {
 	return errors.As(err, &ue) && ue.Kind == "bard" && strings.Contains(ue.Msg, "BardErrorInfo [1095]")
 }
 
+// spentUntil is when the last used up limit of the account starts anew. Until then every request is rejected, so
+// asking would only take the time of those who wait. Call it with the stats locked.
+func (acc *Account) spentUntil() time.Time {
+	var until time.Time
+	for _, w := range []gemini.UsageWindow{acc.stats.usage.FiveHour, acc.stats.usage.Weekly} {
+		if w.Used >= 1 && w.ResetsAt.After(until) {
+			until = w.ResetsAt
+		}
+	}
+	return until
+}
+
 // restLeft is how long a throttled account is not asked, or 0. While one request finds out whether it answers,
 // the others keep waiting.
 func (acc *Account) restLeft(now time.Time) time.Duration {
 	acc.stats.mu.Lock()
 	defer acc.stats.mu.Unlock()
+	if spent := acc.spentUntil(); now.Before(spent) {
+		return spent.Sub(now)
+	}
 	switch {
 	case acc.stats.throttled == 0:
 		return 0
@@ -79,14 +94,15 @@ func (p *Pool) ThrottleDeadline() time.Time {
 	return p.now().Add(time.Duration(p.cfg.ThrottleWaitSec) * time.Second)
 }
 
-// Acquire is Select that waits, up to the deadline, while every account it may use is throttled.
+// Acquire is Select that waits, up to the deadline, while every account it may use is throttled. Where none of them
+// can be back in time it returns at once, so the client can turn to another provider.
 func (p *Pool) Acquire(ctx context.Context, preferredID string, exclude map[string]bool, deadline time.Time) (*Account, func(), error) {
 	for {
 		changed := p.changed()
 		acc, release, err := p.Select(preferredID, exclude)
 		var throttled *ThrottledError
 		left := deadline.Sub(p.now())
-		if !errors.As(err, &throttled) || left <= 0 {
+		if !errors.As(err, &throttled) || left <= 0 || throttled.RetryAfter > time.Duration(p.cfg.ThrottleWaitSec)*time.Second {
 			return acc, release, err
 		}
 		timer := time.NewTimer(min(throttled.RetryAfter, left))

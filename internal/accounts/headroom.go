@@ -93,7 +93,8 @@ func (p *Pool) RefreshUsage(ctx context.Context) {
 		}
 		st := acc.stats
 		st.mu.Lock()
-		due := st.usageTriedAt.IsZero() || st.requests != st.usageTriedRequests || now.Sub(st.usageTriedAt) >= usageIdleMaxAge
+		due := st.usageTriedAt.IsZero() || st.requests != st.usageTriedRequests || now.Sub(st.usageTriedAt) >= usageIdleMaxAge ||
+			now.Before(acc.spentUntil())
 		counted := st.requests - int64(st.inFlight)
 		if due {
 			st.usageTriedAt, st.usageTriedRequests = now, st.requests
