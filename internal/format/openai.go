@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/ikhsan3adi/gemini-web2api/internal/models"
@@ -495,7 +496,7 @@ func MessagesToPrompt(req models.OpenAIChatRequest) (string, []Image, error) {
 	return strings.Join(parts, "\n\n"), images, nil
 }
 
-var reToolFence = regexp.MustCompile("(?s)```[ \\t]*([A-Za-z_-]+)[ \\t]*\\r?\\n(.*?)(?:```|$)")
+var reToolFenceOpen = regexp.MustCompile("```[ \\t]*([A-Za-z_-]+)[ \\t]*\\r?\\n")
 
 var toolArgumentKeys = []string{"arguments", "parameters", "args", "input"}
 
@@ -515,37 +516,37 @@ func ParseToolCalls(text string) (string, []models.OpenAIToolCall) {
 }
 
 func parseFencedToolCalls(text string) (string, []models.OpenAIToolCall, bool) {
-	matches := reToolFence.FindAllStringSubmatchIndex(text, -1)
-	if len(matches) == 0 {
-		return text, nil, false
-	}
-
 	var calls []models.OpenAIToolCall
 	firstStart := -1
-	found := false
 
-	for _, m := range matches {
-		tag := strings.ToLower(strings.ReplaceAll(text[m[2]:m[3]], "-", "_"))
-		var parsed []models.OpenAIToolCall
-		switch tag {
-		case "tool_call", "function_call":
-			parsed = extractToolCalls(text[m[4]:m[5]], false)
-		case "json":
-			parsed = extractToolCalls(text[m[4]:m[5]], true)
-		default:
-			continue
+	for at := 0; ; {
+		m := reToolFenceOpen.FindStringSubmatchIndex(text[at:])
+		if m == nil {
+			break
 		}
-		if len(parsed) == 0 {
-			continue
+		start, body := at+m[0], at+m[1]
+		tag := strings.ToLower(strings.ReplaceAll(text[at+m[2]:at+m[3]], "-", "_"))
+		at = body
+		if tag == "tool_call" || tag == "function_call" || tag == "json" {
+			payloads, n := decodeToolFence(text[body:])
+			at += n
+			var parsed []models.OpenAIToolCall
+			for _, payload := range payloads {
+				parsed = append(parsed, toolCallsOf(payload, tag == "json")...)
+			}
+			if len(parsed) > 0 && firstStart == -1 {
+				firstStart = start
+			}
+			calls = append(calls, parsed...)
 		}
-		if firstStart == -1 {
-			firstStart = m[0]
+		closing := strings.Index(text[at:], "```")
+		if closing < 0 {
+			break
 		}
-		calls = append(calls, parsed...)
-		found = true
+		at += closing + len("```")
 	}
 
-	if !found {
+	if firstStart == -1 {
 		return text, nil, false
 	}
 	// Keep only prose that appeared before the first tool call. Anything the
@@ -558,25 +559,18 @@ func parseBareToolCalls(text string) (string, []models.OpenAIToolCall, bool) {
 	if trimmed == "" || (trimmed[0] != '{' && trimmed[0] != '[') {
 		return text, nil, false
 	}
-	calls := extractToolCalls(trimmed, false)
+	payload, n, ok := decodeToolPayload(trimmed)
+	if !ok || strings.Trim(trimmed[n:], " \t\r\n`}]") != "" {
+		return text, nil, false
+	}
+	calls := toolCallsOf(payload, false)
 	if len(calls) == 0 {
 		return text, nil, false
 	}
 	return "", calls, true
 }
 
-func extractToolCalls(content string, requireArgs bool) []models.OpenAIToolCall {
-	content = strings.TrimSpace(content)
-	content = strings.TrimSuffix(content, "```")
-	if content == "" {
-		return nil
-	}
-
-	var payload any
-	if err := json.Unmarshal([]byte(content), &payload); err != nil {
-		return nil
-	}
-
+func toolCallsOf(payload any, requireArgs bool) []models.OpenAIToolCall {
 	var items []any
 	switch v := payload.(type) {
 	case map[string]any:
@@ -615,6 +609,10 @@ func extractToolCalls(content string, requireArgs bool) []models.OpenAIToolCall 
 			}
 		} else if requireArgs {
 			continue
+		} else if loose := looseArguments(m); len(loose) > 0 {
+			if b, err := json.Marshal(loose); err == nil {
+				argsStr = string(b)
+			}
 		}
 
 		calls = append(calls, models.OpenAIToolCall{
@@ -636,4 +634,15 @@ func toolArguments(m map[string]any) (any, bool) {
 		}
 	}
 	return nil, false
+}
+
+// looseArguments are those written beside the name instead of inside "arguments".
+func looseArguments(m map[string]any) map[string]any {
+	args := make(map[string]any, len(m))
+	for key, v := range m {
+		if key != "name" && key != "id" && key != "type" && !slices.Contains(toolArgumentKeys, key) {
+			args[key] = v
+		}
+	}
+	return args
 }

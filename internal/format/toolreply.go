@@ -121,6 +121,24 @@ func LooksLikeTutorial(text string) bool {
 	return false
 }
 
+// UnreadToolCallNote asks for a tool call again that could not be read.
+const UnreadToolCallNote = "\n\n[Correction requested by the client]\n" +
+	"Your previous reply held a tool_call block that is not valid JSON, so nothing was run. Write the same call again: " +
+	"escape every double quote, backslash and line break inside strings and close every bracket. Reply with only the tool_call block."
+
+// HasUnreadToolCall reports a reply whose tool_call blocks are all broken beyond repair.
+func HasUnreadToolCall(text string, calls []models.OpenAIToolCall) bool {
+	if len(calls) > 0 {
+		return false
+	}
+	for _, m := range reToolFenceOpen.FindAllStringSubmatch(text, -1) {
+		if tag := strings.ToLower(strings.ReplaceAll(m[1], "-", "_")); tag == "tool_call" || tag == "function_call" {
+			return true
+		}
+	}
+	return false
+}
+
 // ToolCorrectiveNote returns an extra instruction to retry a tool-enabled
 // turn, or "" when the reply does not need correction.
 func ToolCorrectiveNote(kind CannedKind, tutorial bool, toolChoice any, toolCalls []models.OpenAIToolCall) string {
