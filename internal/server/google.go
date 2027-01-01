@@ -89,7 +89,7 @@ func (a *App) handleGoogleGenerate(w http.ResponseWriter, r *http.Request) {
 		started, fullText, emitErr := a.googleStreamWithFailover(r.Context(), w, prompt, gemOpt, images, resolved.Name)
 		if emitErr != nil {
 			if !started {
-				writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", emitErr)}})
+				writeJSON(w, upstreamStatus(w, emitErr), map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", emitErr)}})
 			} else {
 				a.Logf("Google stream error: %v", emitErr)
 			}
@@ -122,7 +122,7 @@ func (a *App) handleGoogleGenerate(w http.ResponseWriter, r *http.Request) {
 
 	text, err := a.googleGenerateWithFailover(r.Context(), prompt, gemOpt, images)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
+		writeJSON(w, upstreamStatus(w, err), map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
 		return
 	}
 
@@ -196,15 +196,16 @@ func (a *App) googleGenerateWithFailover(ctx context.Context, prompt string, gem
 
 	maxAttempts := a.poolMaxAttempts()
 	tried := make(map[string]bool, maxAttempts)
+	deadline := a.Pool.ThrottleDeadline()
 	var lastErr error
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		acc, release, err := a.Pool.Select("", tried)
+		acc, release, err := a.Pool.Acquire(ctx, "", tried, deadline)
 		if err != nil {
-			if lastErr != nil {
+			if lastErr != nil && !accounts.IsThrottled(err) {
 				return "", lastErr
 			}
 			return "", err
@@ -235,6 +236,10 @@ func (a *App) googleGenerateWithFailover(ctx context.Context, prompt string, gem
 		lastErr = genErr
 		if ctx.Err() != nil {
 			return "", ctx.Err()
+		}
+		if accounts.IsThrottled(genErr) {
+			delete(tried, acc.Record.ID)
+			attempt--
 		}
 		if accounts.ShouldFailover(genErr) && attempt+1 < maxAttempts {
 			continue
@@ -283,15 +288,16 @@ func (a *App) googleStreamWithFailover(ctx context.Context, w http.ResponseWrite
 
 	maxAttempts := a.poolMaxAttempts()
 	tried := make(map[string]bool, maxAttempts)
+	deadline := a.Pool.ThrottleDeadline()
 	var lastErr error
 
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return false, "", err
 		}
-		acc, release, err := a.Pool.Select("", tried)
+		acc, release, err := a.Pool.Acquire(ctx, "", tried, deadline)
 		if err != nil {
-			if lastErr != nil {
+			if lastErr != nil && !accounts.IsThrottled(err) {
 				return false, "", lastErr
 			}
 			return false, "", err
@@ -348,6 +354,10 @@ func (a *App) googleStreamWithFailover(ctx context.Context, w http.ResponseWrite
 		lastErr = emitErr
 		if ctx.Err() != nil {
 			return started, fullBuf.String(), ctx.Err()
+		}
+		if accounts.IsThrottled(emitErr) {
+			delete(tried, acc.Record.ID)
+			attempt--
 		}
 		if !started && accounts.ShouldFailover(emitErr) && attempt+1 < maxAttempts {
 			continue

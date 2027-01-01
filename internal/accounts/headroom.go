@@ -64,8 +64,16 @@ func pickMostHeadroom(candidates []*Account, now time.Time, spread bool) *Accoun
 	return best
 }
 
-// shouldMove reports whether a conversation should leave its account for one with clearly more room.
+// shouldMove reports whether a conversation should leave its account for one with clearly more room. An account
+// that was throttled and has not answered enough since gets none: it may reject the request, and the whole history
+// would be sent for nothing.
 func shouldMove(current, best *Account, now time.Time) bool {
+	best.stats.mu.Lock()
+	onTrial := best.stats.throttled > 0
+	best.stats.mu.Unlock()
+	if onTrial {
+		return false
+	}
 	currentLoad, known := current.load(now)
 	if !known {
 		return false
@@ -93,7 +101,8 @@ func (p *Pool) RefreshUsage(ctx context.Context) {
 		}
 		st := acc.stats
 		st.mu.Lock()
-		due := st.usageTriedAt.IsZero() || st.requests != st.usageTriedRequests || now.Sub(st.usageTriedAt) >= usageIdleMaxAge
+		due := st.usageTriedAt.IsZero() || st.requests != st.usageTriedRequests || now.Sub(st.usageTriedAt) >= usageIdleMaxAge ||
+			now.Before(acc.spentUntil())
 		counted := st.requests - int64(st.inFlight)
 		if due {
 			st.usageTriedAt, st.usageTriedRequests = now, st.requests

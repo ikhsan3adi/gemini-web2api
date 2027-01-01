@@ -15,6 +15,7 @@
   "accounts_file": null,
   "account_strategy": "round_robin",
   "account_cooldown_sec": 60,
+  "throttle_wait_sec": 120,
   "admin_enabled": false,
   "admin_token": "",
   "proxy": null,

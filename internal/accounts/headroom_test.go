@@ -171,3 +171,22 @@ func TestRefreshUsageReadsOnlyWhatChanged(t *testing.T) {
 		t.Errorf("picked %s after a's new reading, want b", got)
 	}
 }
+
+func TestAConversationStaysAwayFromAnAccountOnTrial(t *testing.T) {
+	now := time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)
+	pool, ids, _ := headroomPool(t, &now, map[string]reading{"a": {0.50, 0}, "b": {0.05, 0}})
+	pool.MarkFailure(ids["b"], &gemini.UpstreamError{Kind: "bard", Msg: "BardErrorInfo [1095]"})
+	now = now.Add(throttleRest)
+	if got := pick(t, pool, ids["a"]); got != "a" {
+		t.Errorf("a conversation moved to %s, which was throttled and has not answered since", got)
+	}
+	if got := pick(t, pool, ""); got != "b" {
+		t.Errorf("a new conversation went to %s, so nothing finds out that b answers again", got)
+	}
+	for range throttleAnswers {
+		pool.MarkSuccess(ids["b"])
+	}
+	if got := pick(t, pool, ids["a"]); got != "b" {
+		t.Errorf("a conversation stayed with %s though b answers again and has more room", got)
+	}
+}

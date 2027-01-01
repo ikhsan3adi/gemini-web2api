@@ -106,7 +106,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 				if isClientError(emitErr) {
 					writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": emitErr.Error()}})
 				} else {
-					writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", emitErr)}})
+					writeJSON(w, upstreamStatus(w, emitErr), map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", emitErr)}})
 				}
 			} else {
 				a.Logf("Chat stream error: %v", emitErr)
@@ -138,7 +138,7 @@ func (a *App) handleChat(w http.ResponseWriter, r *http.Request) {
 		if isClientError(err) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
 		} else {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
+			writeJSON(w, upstreamStatus(w, err), map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
 		}
 		return
 	}

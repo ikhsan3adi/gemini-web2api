@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -824,7 +826,7 @@ func isSessionContextError(err error) bool {
 		return false
 	}
 	if ue.Kind == "bard" {
-		return true
+		return !accounts.IsThrottled(err)
 	}
 	if ue.Kind == "http" {
 		return ue.Status == http.StatusBadRequest ||
@@ -866,6 +868,26 @@ func (a *App) poolMaxAttempts() int {
 	return max(a.Pool.EnabledCount(), 1)
 }
 
+// upstreamStatus is the status a failed request is answered with. While the accounts are throttled it is 429,
+// with the time to come back, so clients slow down instead of taking the server for broken.
+func upstreamStatus(w http.ResponseWriter, err error) int {
+	if !accounts.IsThrottled(err) {
+		return http.StatusBadGateway
+	}
+	var throttled *accounts.ThrottledError
+	if errors.As(err, &throttled) {
+		w.Header().Set("Retry-After", strconv.Itoa(throttled.RetryAfterSec()))
+	}
+	return http.StatusTooManyRequests
+}
+
+func anthropicErrorType(err error) string {
+	if accounts.IsThrottled(err) {
+		return "rate_limit_error"
+	}
+	return "api_error"
+}
+
 func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolved models.Resolved, chatReq models.OpenAIChatRequest) (string, *SessionPlan, error) {
 	chatReq.Fetch = a.attachmentFetcher()
 	releaseLock, err := a.Sessions.AcquireLock(r, resolved.Name, chatReq, a.hasActiveCookies())
@@ -898,6 +920,7 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 
 	maxAttempts := a.poolMaxAttempts()
 	tried := make(map[string]bool, maxAttempts)
+	deadline := a.Pool.ThrottleDeadline()
 	preferredID := plan.AccountID
 	var lastErr error
 
@@ -905,9 +928,9 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 		if err := reqCtx.Err(); err != nil {
 			return "", nil, err
 		}
-		acc, releaseAcc, selErr := a.Pool.Select(preferredID, tried)
+		acc, releaseAcc, selErr := a.Pool.Acquire(reqCtx, preferredID, tried, deadline)
 		if selErr != nil {
-			if lastErr != nil {
+			if lastErr != nil && !accounts.IsThrottled(selErr) {
 				return "", nil, lastErr
 			}
 			return "", nil, selErr
@@ -942,6 +965,10 @@ func (a *App) generateWithSession(w http.ResponseWriter, r *http.Request, resolv
 
 		if reqCtx.Err() != nil {
 			return "", nil, reqCtx.Err()
+		}
+		if accounts.IsThrottled(runErr) {
+			delete(tried, acc.Record.ID)
+			attempt--
 		}
 		if accounts.ShouldFailover(runErr) && attempt+1 < maxAttempts {
 			a.Logf("Account %s failed (%v); failing over to next healthy account", acc.Record.Label, runErr)
@@ -1086,6 +1113,7 @@ func (a *App) streamWithSession(
 
 	maxAttempts := a.poolMaxAttempts()
 	tried := make(map[string]bool, maxAttempts)
+	deadline := a.Pool.ThrottleDeadline()
 	preferredID := plan.AccountID
 	var lastErr error
 
@@ -1093,9 +1121,9 @@ func (a *App) streamWithSession(
 		if err := reqCtx.Err(); err != nil {
 			return plan, false, err
 		}
-		acc, releaseAcc, selErr := a.Pool.Select(preferredID, tried)
+		acc, releaseAcc, selErr := a.Pool.Acquire(reqCtx, preferredID, tried, deadline)
 		if selErr != nil {
-			if lastErr != nil {
+			if lastErr != nil && !accounts.IsThrottled(selErr) {
 				return plan, false, lastErr
 			}
 			return plan, false, selErr
@@ -1127,6 +1155,10 @@ func (a *App) streamWithSession(
 
 		if reqCtx.Err() != nil {
 			return plan, started, reqCtx.Err()
+		}
+		if accounts.IsThrottled(runErr) {
+			delete(tried, acc.Record.ID)
+			attempt--
 		}
 		if !started && accounts.ShouldFailover(runErr) && attempt+1 < maxAttempts {
 			a.Logf("Account %s stream failed before first byte (%v); failing over", acc.Record.Label, runErr)
