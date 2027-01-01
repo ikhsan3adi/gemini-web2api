@@ -114,12 +114,76 @@ func (a *App) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	text, plan, err := a.generateWithSession(w, r, resolved, chatReq)
+	rid := fmt.Sprintf("resp_%s", format.RandHex(16))
+	mid := fmt.Sprintf("msg_%s", format.RandHex(12))
+
+	stream, _ := req["stream"].(bool)
+
+	seqNum := 0
+	emit := func(eventType string, fields map[string]any) {
+		seqNum++
+		event := map[string]any{
+			"type":            eventType,
+			"sequence_number": seqNum,
+		}
+		for k, v := range fields {
+			event[k] = v
+		}
+		_ = writeSSEEvent(w, eventType, event)
+	}
+
+	baseResp := map[string]any{
+		"id":         rid,
+		"object":     "response",
+		"created_at": time.Now().Unix(),
+		"model":      resolved.Name,
+	}
+	withStatus := func(status string, output any, use map[string]any) map[string]any {
+		r := map[string]any{
+			"id":         baseResp["id"],
+			"object":     baseResp["object"],
+			"created_at": baseResp["created_at"],
+			"model":      baseResp["model"],
+			"status":     status,
+			"output":     output,
+			"usage":      use,
+		}
+		return r
+	}
+	openStream := func() bool {
+		if !startSSE(w) {
+			return false
+		}
+		emit("response.created", map[string]any{
+			"response": withStatus("in_progress", []any{}, nil),
+		})
+		emit("response.in_progress", map[string]any{
+			"response": withStatus("in_progress", []any{}, nil),
+		})
+		return true
+	}
+
+	var text string
+	var plan *SessionPlan
+	var opened bool
+	if stream {
+		text, plan, opened, err = a.generateKeepingAlive(w, r, resolved, chatReq, openStream, func() {
+			emit("response.in_progress", map[string]any{"response": withStatus("in_progress", []any{}, nil)})
+		})
+	} else {
+		text, plan, err = a.generateWithSession(w, r, resolved, chatReq)
+	}
 	if err != nil {
-		if isClientError(err) {
+		switch {
+		case opened:
+			a.Logf("Responses stream error: %v", err)
+			failed := withStatus("failed", []any{}, nil)
+			failed["error"] = map[string]any{"code": "server_error", "message": fmt.Sprintf("upstream error: %v", err)}
+			emit("response.failed", map[string]any{"response": failed})
+		case isClientError(err):
 			writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"message": err.Error()}})
-		} else {
-			writeJSON(w, http.StatusBadGateway, map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
+		default:
+			writeJSON(w, upstreamStatus(w, err), map[string]any{"error": map[string]any{"message": fmt.Sprintf("upstream error: %v", err)}})
 		}
 		return
 	}
@@ -132,12 +196,8 @@ func (a *App) handleResponses(w http.ResponseWriter, r *http.Request) {
 		text, toolCalls = format.ParseToolCalls(text)
 	}
 
-	rid := fmt.Sprintf("resp_%s", format.RandHex(16))
-	mid := fmt.Sprintf("msg_%s", format.RandHex(12))
-
 	outputItems := format.BuildResponseOutput(text, toolCalls, mid)
 
-	stream, _ := req["stream"].(bool)
 	promptTokens := len(prompt) / 4
 	if plan != nil && plan.PromptTokens > 0 {
 		promptTokens = plan.PromptTokens
@@ -145,21 +205,8 @@ func (a *App) handleResponses(w http.ResponseWriter, r *http.Request) {
 	outputTokens := len(text) / 4
 
 	if stream {
-		if !startSSE(w) {
+		if !opened && !openStream() {
 			return
-		}
-
-		seqNum := 0
-		emit := func(eventType string, fields map[string]any) {
-			seqNum++
-			event := map[string]any{
-				"type":            eventType,
-				"sequence_number": seqNum,
-			}
-			for k, v := range fields {
-				event[k] = v
-			}
-			_ = writeSSEEvent(w, eventType, event)
 		}
 
 		usage := map[string]any{
@@ -167,31 +214,6 @@ func (a *App) handleResponses(w http.ResponseWriter, r *http.Request) {
 			"output_tokens": outputTokens,
 			"total_tokens":  promptTokens + outputTokens,
 		}
-		baseResp := map[string]any{
-			"id":         rid,
-			"object":     "response",
-			"created_at": time.Now().Unix(),
-			"model":      resolved.Name,
-		}
-		withStatus := func(status string, output any, use map[string]any) map[string]any {
-			r := map[string]any{
-				"id":         baseResp["id"],
-				"object":     baseResp["object"],
-				"created_at": baseResp["created_at"],
-				"model":      baseResp["model"],
-				"status":     status,
-				"output":     output,
-				"usage":      use,
-			}
-			return r
-		}
-		emit("response.created", map[string]any{
-			"response": withStatus("in_progress", []any{}, nil),
-		})
-		emit("response.in_progress", map[string]any{
-			"response": withStatus("in_progress", []any{}, nil),
-		})
-
 		for itemIdx, item := range outputItems {
 			iType, _ := item["type"].(string)
 			itemID, _ := item["id"].(string)

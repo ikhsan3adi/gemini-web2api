@@ -403,7 +403,8 @@ Cooldown depends on the error:
 - `429`, `301`, `302`: exponential backoff from `account_cooldown_sec`, doubling per consecutive failure, capped at 10x the base (minimum 600 seconds).
 - `401`, `403`: fixed 300 seconds (or the base, if larger).
 - `5xx` and transport errors: linear, at most 5 steps.
-- `BardErrorInfo` rejections and model downgrades: linear, capped like the exponential case.
+- `BardErrorInfo 1095`: Google throttles the whole account, on every model, once it is used heavily. The account rests for 30 seconds, and while every account is throttled a request waits up to `throttle_wait_sec` for its turn. After that it is answered with `429` and `Retry-After`. More accounts raise the throughput; retrying faster does not.
+- Other `BardErrorInfo` rejections and model downgrades: linear, capped like the exponential case.
 
 #### Web Admin UI (`/admin`)
 
@@ -527,6 +528,7 @@ A config file that fails to parse is only a warning: the server starts with defa
 | `accounts`                 | `null`             | Inline account list (see below)                           |
 | `account_strategy`         | `round_robin`      | `round_robin`, `least_used`, `failover`, `most_headroom`  |
 | `account_cooldown_sec`     | `60`               | Base cooldown after a failure                             |
+| `throttle_wait_sec`        | `120`              | How long a request waits while every account is throttled  |
 | `admin_enabled`            | `false`            | Serve `/admin`                                            |
 | `admin_token`              | `""`               | Token for `/admin`; also enables the UI                   |
 | `proxy`                    | `null`             | Upstream proxy URL                                        |

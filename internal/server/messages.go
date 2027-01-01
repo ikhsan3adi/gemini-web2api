@@ -106,12 +106,37 @@ func (a *App) handleMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	text, plan, err := a.generateWithSession(w, r, prep.resolved, prep.chatReq)
+	openStream := func(tokens int) bool {
+		if !startSSE(w) {
+			return false
+		}
+		emitAnthropicMessageStart(w, msgID, prep.resolved.Name, tokens)
+		return true
+	}
+
+	var text string
+	var plan *SessionPlan
+	var opened bool
+	var err error
+	if prep.chatReq.Stream {
+		text, plan, opened, err = a.generateKeepingAlive(w, r, prep.resolved, prep.chatReq, func() bool { return openStream(inputTokens) }, func() {
+			_ = writeSSEEvent(w, "ping", map[string]any{"type": "ping"})
+		})
+	} else {
+		text, plan, err = a.generateWithSession(w, r, prep.resolved, prep.chatReq)
+	}
 	if err != nil {
-		if isClientError(err) {
+		switch {
+		case opened:
+			a.Logf("Messages stream error: %v", err)
+			_ = writeSSEEvent(w, "error", map[string]any{
+				"type":  "error",
+				"error": map[string]any{"type": anthropicErrorType(err), "message": err.Error()},
+			})
+		case isClientError(err):
 			writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", err.Error())
-		} else {
-			writeAnthropicError(w, http.StatusBadGateway, "api_error", fmt.Sprintf("upstream error: %v", err))
+		default:
+			writeAnthropicError(w, upstreamStatus(w, err), anthropicErrorType(err), fmt.Sprintf("upstream error: %v", err))
 		}
 		return
 	}
@@ -132,7 +157,9 @@ func (a *App) handleMessages(w http.ResponseWriter, r *http.Request) {
 	outputTokens := estimateAnthropicOutputTokens(text, rawToolArgs)
 
 	if prep.chatReq.Stream {
-		streamAnthropicBlocks(w, msgID, prep.resolved.Name, contentBlocks, rawToolArgs, stopReason, inputTokens, outputTokens)
+		if opened || openStream(inputTokens) {
+			streamAnthropicBlocks(w, contentBlocks, rawToolArgs, stopReason, outputTokens)
+		}
 		return
 	}
 
@@ -274,7 +301,7 @@ func (a *App) streamAnthropicLive(w http.ResponseWriter, r *http.Request, msgID 
 			if isClientError(emitErr) {
 				writeAnthropicError(w, http.StatusBadRequest, "invalid_request_error", emitErr.Error())
 			} else {
-				writeAnthropicError(w, http.StatusBadGateway, "api_error", fmt.Sprintf("upstream error: %v", emitErr))
+				writeAnthropicError(w, upstreamStatus(w, emitErr), anthropicErrorType(emitErr), fmt.Sprintf("upstream error: %v", emitErr))
 			}
 			return
 		}
@@ -282,7 +309,7 @@ func (a *App) streamAnthropicLive(w http.ResponseWriter, r *http.Request, msgID 
 		_ = writeSSEEvent(w, "error", map[string]any{
 			"type": "error",
 			"error": map[string]any{
-				"type":    "api_error",
+				"type":    anthropicErrorType(emitErr),
 				"message": emitErr.Error(),
 			},
 		})
@@ -296,13 +323,7 @@ func (a *App) streamAnthropicLive(w http.ResponseWriter, r *http.Request, msgID 
 	emitAnthropicMessageEnd(w, "end_turn", totalChars/4)
 }
 
-func streamAnthropicBlocks(w http.ResponseWriter, msgID, modelName string, blocks []map[string]any, rawArgs []string, stopReason string, inputTokens, outputTokens int) {
-	if !startSSE(w) {
-		return
-	}
-
-	emitAnthropicMessageStart(w, msgID, modelName, inputTokens)
-
+func streamAnthropicBlocks(w http.ResponseWriter, blocks []map[string]any, rawArgs []string, stopReason string, outputTokens int) {
 	argIdx := 0
 	for idx, blk := range blocks {
 		bType, _ := blk["type"].(string)
