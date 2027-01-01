@@ -364,6 +364,18 @@ func (m *SessionManager) Prepare(r *http.Request, modelName string, chatReq mode
 			return nil, err
 		}
 		prompt = remind(prompt)
+		if excess := len(prompt) - maxPromptBytes; excess > 0 {
+			if fitted, ok := fitMessages(delta, excess, m.cfg.KeepRecentMessages); ok {
+				compressed = true
+				deltaMsgs = fitted
+				deltaReq.Messages = fitted
+				prompt, images, err = format.MessagesToPrompt(deltaReq)
+				if err != nil {
+					return nil, err
+				}
+				prompt = remind(prompt)
+			}
+		}
 		promptTokens = estimateTokens(prompt)
 
 		if prevTokens+promptTokens >= rolloverLimit {
@@ -543,9 +555,22 @@ func buildCompressedFullPrompt(
 	if err != nil {
 		return "", nil, 0, false, err
 	}
+	fittedToMessage := false
+	if excess := len(prompt) - maxPromptBytes; excess > 0 {
+		if fitted, ok := fitMessages(convMsgs, excess, cfg.KeepRecentMessages); ok {
+			prompt, images, err = assemble(fitted)
+			if err != nil {
+				return "", nil, 0, false, err
+			}
+			fittedToMessage = true
+		} else {
+			rolloverLimit = min(rolloverLimit, maxPromptBytes/4)
+			compressLimit = min(compressLimit, rolloverLimit)
+		}
+	}
 	tokens := estimateTokens(prompt)
 	if tokens < compressLimit {
-		return prompt, images, tokens, false, nil
+		return prompt, images, tokens, fittedToMessage, nil
 	}
 
 	// Calculate overhead of system + tools + summary so compressed convMsgs fit inside rolloverLimit.
