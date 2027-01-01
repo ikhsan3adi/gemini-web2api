@@ -1011,7 +1011,11 @@ func (a *App) runGenerateAttemptWithClient(ctx context.Context, plan *SessionPla
 		kind := format.ClassifyCannedReply(text)
 		tutorial := format.LooksLikeTutorial(text)
 		_, parsedCalls := format.ParseToolCalls(text)
-		if note := format.ToolCorrectiveNote(kind, tutorial, plan.chatReq.ToolChoice, parsedCalls); note != "" {
+		note := format.ToolCorrectiveNote(kind, tutorial, plan.chatReq.ToolChoice, parsedCalls)
+		if note == "" && format.HasUnreadToolCall(text, parsedCalls) {
+			note = format.UnreadToolCallNote
+		}
+		if note != "" {
 			retryPrompt, retryRefs, retryMeta := correctiveRetryInputs(effectivePrompt, effectiveRefs, note, newMeta)
 			a.Logf("Retrying tool turn with corrective prompt (kind=%q tutorial=%t continuation=%t)", kind, tutorial, !newMeta.IsZero())
 			retryText, retryNewMeta, retryErr := client.GenerateWithMetaContext(ctx, retryPrompt, gemOpt, retryRefs, retryMeta)
